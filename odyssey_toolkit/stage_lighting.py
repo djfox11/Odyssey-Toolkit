@@ -299,6 +299,26 @@ def _read_stage_graphics_area(
     )
 
 
+def resolve_lighting_stage(
+    romfs_root: Path,
+    stage_name: str,
+    scenario_number: int,
+) -> str | None:
+    """The stage whose graphics area lights this scenario: the stage itself,
+    else its kingdom's home stage, as read_stage_lighting falls back."""
+    from .stage_catalog import home_stage_for
+
+    for candidate in (stage_name, home_stage_for(stage_name)):
+        if candidate and _read_stage_graphics_area(
+            romfs_root,
+            candidate,
+            scenario_number,
+        ) is not None:
+            return candidate
+
+    return None
+
+
 def read_stage_graphics_sky_name(
     romfs_root: Path,
     stage_name: str,

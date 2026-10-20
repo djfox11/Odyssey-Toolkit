@@ -2272,6 +2272,7 @@ def _create_mesh_data(
     mesh["smo_display_name"] = display_name
     mesh["smo_source_mesh_name"] = str(source.name)
     mesh["smo_source_material_name"] = str(source.material_name)
+    mesh["smo_source_archive"] = str(asset_name)
     mesh["smo_base_bone_index"] = int(
         getattr(source, "base_bone_index", 0xFFFF)
     )
@@ -6080,6 +6081,12 @@ class SMO_OT_import_static_models(Operator):
                 f"{lighting_summary}{warning_summary}."
             ),
         )
+
+        if bool(getattr(context.scene.smo_settings, "apply_game_shaders", False)):
+            from .game_shader_apply import start_after_import
+
+            start_after_import(context, self._root.name)
+
         return {"FINISHED"}
 
     def _discard_partial_import(

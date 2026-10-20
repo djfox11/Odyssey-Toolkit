@@ -63,6 +63,7 @@ PREFERENCES_SECTIONS = (
         "Actor Registry",
         "OUTLINER_OB_GROUP_INSTANCE",
     ),
+    ("GAME_SHADERS", "Game Shaders", "SHADING_RENDERED"),
 )
 PREFERENCES_SECTION_IDS = frozenset(
     section for section, _label, _icon in PREFERENCES_SECTIONS
@@ -739,6 +740,16 @@ class SMOAddonPreferences(AddonPreferences):
         default="",
     )
 
+    game_shader_tool_path: StringProperty(
+        name="smo-materials.exe",
+        description=(
+            "The tool that rebuilds Odyssey's shaders; leave empty to use "
+            "the copy bundled with the add-on"
+        ),
+        subtype="FILE_PATH",
+        default="",
+    )
+
     def _draw_texture_cache(self, layout: Any) -> None:
         from .texture_cache import texture_cache_status
 
@@ -911,6 +922,12 @@ class SMOAddonPreferences(AddonPreferences):
             SMOAddonPreferences._draw_actor_registry(self, layout)
             return
 
+        if active_section == "GAME_SHADERS":
+            from .game_shader_apply import draw_game_shader_preferences
+
+            draw_game_shader_preferences(self, layout)
+            return
+
         import_box = layout.box()
         import_box.label(text="Import", icon="IMPORT")
         import_box.label(
@@ -1002,6 +1019,15 @@ class SMOProperties(PropertyGroup):
     include_unclassified: BoolProperty(
         name="Unclassified",
         description="Import unresolved or intentionally unclassified objects",
+        default=False,
+    )
+
+    apply_game_shaders: BoolProperty(
+        name="Game shaders",
+        description=(
+            "After importing, rebuild the stage's materials from Odyssey's "
+            "own shaders with smo-materials (EEVEE)"
+        ),
         default=False,
     )
     worlds_loaded: BoolProperty(
@@ -2476,7 +2502,9 @@ class SMO_PT_kingdom_importer(Panel):
                     text=label,
                 )
 
-        stage_box.prop(settings, "import_stage_lighting")
+        lighting_row = stage_box.row(align=True)
+        lighting_row.prop(settings, "import_stage_lighting")
+        lighting_row.prop(settings, "apply_game_shaders")
         if settings.scenario_error:
             scenario_error_row = stage_box.row()
             scenario_error_row.alert = True
@@ -2511,6 +2539,7 @@ class SMO_PT_kingdom_importer(Panel):
                 text="Import Stage",
                 icon="MESH_DATA",
             )
+            draw_game_shader_box(layout, context)
 
 
 class SMO_PT_models_and_animations(Panel):
@@ -2670,6 +2699,12 @@ from .bfres_camera_import import (
     register_bfres_camera_properties,
     unregister_bfres_camera_properties,
 )
+from .game_shader_apply import (
+    CLASSES as GAME_SHADER_CLASSES,
+    draw_game_shader_box,
+    register_game_shader_handlers,
+    unregister_game_shader_handlers,
+)
 
 
 CLASSES = (
@@ -2706,6 +2741,7 @@ CLASSES = (
     SMO_PT_diagnostics,
     SMO_PT_bfres_animations,
     SMO_PT_bfres_camera_animations,
+    *GAME_SHADER_CLASSES,
 )
 
 
@@ -2725,6 +2761,7 @@ def register() -> None:
     if smo_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(smo_load_post)
 
+    register_game_shader_handlers()
     scene = getattr(bpy.context, "scene", None)
 
     if scene is not None and hasattr(scene, "smo_settings"):
@@ -2750,6 +2787,7 @@ def unregister() -> None:
     if smo_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(smo_load_post)
 
+    unregister_game_shader_handlers()
     unregister_bfres_camera_properties()
     unregister_bfres_animation_properties()
 

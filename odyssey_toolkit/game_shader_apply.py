@@ -1,0 +1,771 @@
+"""Game shaders: replaces an imported stage's materials with node materials
+rebuilt from Odyssey's own shader programs.
+
+smo-materials.exe (game_shader_tool) reads the stage's archives from the
+ROMFS and bakes the scenario's lighting into a package; game_shaders.package
+then rebuilds each material as nodes that read the imported meshes' normals,
+UV maps and vertex colours. The tool runs in the background while Blender
+stays responsive.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import queue
+import subprocess
+import threading
+import time
+import traceback
+from typing import Any
+
+import bpy
+from bpy.app.handlers import persistent
+from bpy.props import StringProperty
+from bpy.types import Operator
+
+from .game_shader_tool import (
+    COLOUR_ATTRIBUTE,
+    UV_MAPS,
+    ToolResult,
+    check_command,
+    describe_failure,
+    export_command,
+    lighting_spec,
+    package_directory,
+    parse_result,
+    progress_archive,
+    resolve_tool_path,
+    sorted_archives,
+    version_command,
+    write_archive_list,
+)
+
+
+COLLECTION_LABEL = "Game Shaders"
+COLLECTION_GROUP_KEY = "GAME_SHADERS"
+MESH_ARCHIVE_PROPERTY = "smo_source_archive"
+ROOT_STATUS_PROPERTY = "smo_game_shaders"
+SKY_SCENE_PROPERTY = "smo_game_shader_sky"
+CHECK_TIMEOUT_SECONDS = 60
+
+_RUNNING_OPERATOR: Any | None = None
+_CANCEL_REQUESTED = False
+_STATUS = ""
+
+
+def game_shader_build_is_running() -> bool:
+    return _RUNNING_OPERATOR is not None
+
+
+def game_shader_status() -> str:
+    return _STATUS
+
+
+def request_game_shader_cancel() -> None:
+    global _CANCEL_REQUESTED
+    _CANCEL_REQUESTED = True
+
+
+def game_shader_cache_directory(*, create: bool = False) -> Path:
+    from . import STORAGE_DIRECTORY_NAME
+
+    path = Path(
+        bpy.utils.user_resource(
+            "DATAFILES",
+            path=f"{STORAGE_DIRECTORY_NAME}/game_shaders",
+            create=False,
+        )
+    )
+
+    if create:
+        path.mkdir(parents=True, exist_ok=True)
+
+    return path
+
+
+def game_shader_tool_path(
+    context: bpy.types.Context | None = None,
+) -> Path | None:
+    from . import ADDON_DIR, get_addon_preferences
+
+    preferences = get_addon_preferences(context)
+    custom_path = str(getattr(preferences, "game_shader_tool_path", ""))
+
+    if custom_path.strip():
+        custom_path = bpy.path.abspath(custom_path)
+
+    return resolve_tool_path(custom_path, ADDON_DIR)
+
+
+def stage_root_for(context: bpy.types.Context) -> Any | None:
+    from . import _active_stage_import_root
+
+    return _active_stage_import_root(context)
+
+
+def stage_mesh_objects(root: Any) -> list[bpy.types.Object]:
+    return [
+        obj
+        for obj in root.children_recursive
+        if obj.type == "MESH"
+        and obj.data is not None
+        and obj.data.get(MESH_ARCHIVE_PROPERTY)
+    ]
+
+
+def _process_flags() -> int:
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def _run_tool_command(command: list[str]) -> tuple[int, str]:
+    completed = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=CHECK_TIMEOUT_SECONDS,
+        creationflags=_process_flags(),
+    )
+    return completed.returncode, completed.stdout + completed.stderr
+
+
+def _set_render_settings(scene: bpy.types.Scene) -> list[str]:
+    """EEVEE with the Standard view: the stage compositor does the game's
+    tone mapping, so Filmic or AgX on top would grade it twice."""
+    changes = []
+    engine = (
+        "BLENDER_EEVEE_NEXT"
+        if bpy.app.version < (5, 0, 0)
+        else "BLENDER_EEVEE"
+    )
+
+    if scene.render.engine != engine:
+        scene.render.engine = engine
+        changes.append("render engine set to EEVEE")
+
+    if scene.view_settings.view_transform != "Standard":
+        scene.view_settings.view_transform = "Standard"
+        changes.append("view transform set to Standard")
+
+    if scene.view_settings.look != "None":
+        scene.view_settings.look = "None"
+
+    return changes
+
+
+def _show_compositor(context: bpy.types.Context) -> None:
+    """Stage fog and tone mapping run in the compositor: show it in
+    Rendered viewports too."""
+    window_manager = getattr(context, "window_manager", None)
+
+    if window_manager is None:
+        return
+
+    for window in window_manager.windows:
+        for area in window.screen.areas:
+            for space in area.spaces:
+                if space.type == "VIEW_3D" and hasattr(
+                    space.shading,
+                    "use_compositor",
+                ):
+                    space.shading.use_compositor = "ALWAYS"
+
+
+def apply_package(
+    context: bpy.types.Context,
+    root: Any,
+    package_path: Path,
+    report: Any,
+) -> int:
+    from . import get_or_create_named_import_collection
+    from .game_shaders import graph, package
+    from .stage_data import GAME_UNIT_SCALE
+
+    objects = stage_mesh_objects(root)
+    stage_collection = root.users_collection[0]
+    collection = get_or_create_named_import_collection(
+        stage_collection,
+        COLLECTION_LABEL,
+        COLLECTION_GROUP_KEY,
+    )
+    collection.color_tag = "COLOR_05"
+    inputs = graph.MeshInputs(
+        standard=True,
+        uv_maps=UV_MAPS,
+        color=COLOUR_ATTRIBUTE,
+    )
+    count = package.apply(
+        package_path,
+        objects,
+        inputs,
+        GAME_UNIT_SCALE,
+        report=report,
+        collection=collection,
+    )
+    context.scene[SKY_SCENE_PROPERTY] = True
+    root[ROOT_STATUS_PROPERTY] = str(package_path)
+
+    for change in _set_render_settings(context.scene):
+        report(change)
+
+    _show_compositor(context)
+
+    if not root.get("smo_custom_normals_enabled", True):
+        report(
+            "This stage was imported without BFRES custom normals; game "
+            "shaders light the meshes by their normals, so enable them in "
+            "the preferences and re-import for the game's shading"
+        )
+
+    return count
+
+
+class SMO_OT_apply_game_shaders(Operator):
+    bl_idname = "smo.apply_game_shaders"
+    bl_label = "Apply Game Shaders"
+    bl_description = (
+        "Rebuild the imported stage's materials from Odyssey's own shader "
+        "programs, with the scenario's lighting, sky, fog and tone mapping "
+        "(runs smo-materials in the background; EEVEE)"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    root_name: StringProperty(
+        name="Stage Root",
+        description="The imported stage's root object (default: the active one)",
+        default="",
+        options={"HIDDEN", "SKIP_SAVE"},
+    )
+
+    _timer: Any | None = None
+    _process: subprocess.Popen | None = None
+    _lines: queue.Queue | None = None
+    _stdout: list[str] | None = None
+    _readers: tuple[threading.Thread, ...] = ()
+    _archives: frozenset[str] = frozenset()
+    _done: set[str] | None = None
+    _root_name = ""
+    _started_at = 0.0
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        from .static_model_import import static_import_is_running
+
+        if static_import_is_running():
+            cls.poll_message_set("Wait for the current stage import to finish")
+            return False
+
+        if game_shader_build_is_running():
+            cls.poll_message_set("Game shaders are already being built")
+            return False
+
+        if game_shader_tool_path(context) is None:
+            cls.poll_message_set(
+                "smo-materials.exe was not found: set it in the add-on "
+                "preferences (Game Shaders)"
+            )
+            return False
+
+        return True
+
+    def _root(self, context: bpy.types.Context) -> Any | None:
+        if self.root_name:
+            return bpy.data.objects.get(self.root_name)
+
+        return stage_root_for(context)
+
+    def _set_status(self, context: bpy.types.Context, text: str) -> None:
+        global _STATUS
+        _STATUS = text
+        workspace = getattr(context, "workspace", None)
+
+        if workspace is not None:
+            workspace.status_text_set(text or None)
+
+        for window in context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
+
+    def _cleanup(self, context: bpy.types.Context) -> None:
+        global _RUNNING_OPERATOR
+
+        if self._timer is not None:
+            context.window_manager.event_timer_remove(self._timer)
+            self._timer = None
+
+        if self._process is not None and self._process.poll() is None:
+            self._process.kill()
+
+        for reader in self._readers:
+            reader.join(timeout=5)
+
+        self._process = None
+        self._readers = ()
+
+        if _RUNNING_OPERATOR is self:
+            _RUNNING_OPERATOR = None
+
+        self._set_status(context, "")
+
+    def _prepare(
+        self,
+        context: bpy.types.Context,
+    ) -> tuple[list[str], Path] | str:
+        from . import get_addon_preferences, resolve_romfs_root
+        from .stage_lighting import resolve_lighting_stage
+
+        root = self._root(context)
+
+        if root is None:
+            return "Select an object from an imported stage first."
+
+        objects = stage_mesh_objects(root)
+        archives = sorted_archives(
+            obj.data[MESH_ARCHIVE_PROPERTY] for obj in objects
+        )
+
+        if not archives:
+            return (
+                "This stage has no meshes tagged with their archive; "
+                "re-import it with this version of the Odyssey Toolkit."
+            )
+
+        romfs_root = resolve_romfs_root(
+            str(context.scene.smo_settings.romfs_path).strip()
+            or str(getattr(get_addon_preferences(context), "romfs_path", ""))
+        )
+        stage_name = str(root.get("smo_stage_name", ""))
+        scenario = int(root.get("smo_scenario", 1))
+        lighting_stage = resolve_lighting_stage(
+            romfs_root,
+            stage_name,
+            scenario,
+        )
+
+        if lighting_stage is None:
+            self.report(
+                {"WARNING"},
+                f"{stage_name} has no graphics area for scenario {scenario}; "
+                "using neutral studio lighting",
+            )
+
+        output = package_directory(
+            game_shader_cache_directory(create=True),
+            stage_name,
+            scenario,
+        )
+        archive_list = write_archive_list(output, archives)
+        command = export_command(
+            game_shader_tool_path(context),
+            romfs_root,
+            output,
+            archive_list,
+            lighting_spec(lighting_stage, scenario),
+        )
+        self._root_name = root.name
+        self._archives = frozenset(archives)
+        self._done = set()
+        return command, output
+
+    def _finish(
+        self,
+        context: bpy.types.Context,
+        result: ToolResult,
+    ) -> set[str]:
+        if not result.succeeded or result.package_path is None:
+            self.report({"ERROR"}, describe_failure(result))
+            return {"CANCELLED"}
+
+        root = bpy.data.objects.get(self._root_name)
+
+        if root is None:
+            self.report({"ERROR"}, "The stage was removed while building.")
+            return {"CANCELLED"}
+
+        self._set_status(context, "Building game shader materials")
+        warnings: list[str] = []
+
+        try:
+            count = apply_package(
+                context,
+                root,
+                result.package_path,
+                warnings.append,
+            )
+        except Exception as exc:
+            print("[Odyssey Toolkit] Failed to apply game shaders:")
+            traceback.print_exc()
+            self.report({"ERROR"}, f"Could not apply game shaders: {exc}")
+            return {"CANCELLED"}
+
+        for message in warnings:
+            print(f"[Odyssey Toolkit] Game shaders: {message}")
+
+        for archive, error in result.skipped:
+            print(
+                f"[Odyssey Toolkit] Game shaders skipped {archive}: {error}"
+            )
+
+        notes = []
+
+        if result.skipped:
+            notes.append(f"{len(result.skipped)} archives skipped")
+
+        if warnings:
+            notes.append(f"{len(warnings)} notes in the system console")
+
+        elapsed = time.perf_counter() - self._started_at
+        self.report(
+            {"WARNING"} if result.skipped else {"INFO"},
+            (
+                f"Game shaders on {count} material slots in {elapsed:.0f} s"
+                + (f" ({'; '.join(notes)})" if notes else "")
+                + ". View them in Rendered shading."
+            ),
+        )
+        return {"FINISHED"}
+
+    def _start(self, context: bpy.types.Context) -> set[str]:
+        global _CANCEL_REQUESTED
+        global _RUNNING_OPERATOR
+
+        try:
+            prepared = self._prepare(context)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not start game shaders: {exc}")
+            return {"CANCELLED"}
+
+        if isinstance(prepared, str):
+            self.report({"ERROR"}, prepared)
+            return {"CANCELLED"}
+
+        command, _output = prepared
+        self._started_at = time.perf_counter()
+
+        if bpy.app.background or context.window is None:
+            completed = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=_process_flags(),
+            )
+            return self._finish(
+                context,
+                parse_result(completed.stdout, completed.returncode),
+            )
+
+        try:
+            self._process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=_process_flags(),
+            )
+        except OSError as exc:
+            self.report({"ERROR"}, f"Could not run smo-materials: {exc}")
+            return {"CANCELLED"}
+
+        self._lines = queue.Queue()
+        self._stdout = []
+
+        def read_log(stream: Any, lines: queue.Queue) -> None:
+            for line in stream:
+                lines.put(line.rstrip())
+
+        def read_output(stream: Any, output: list[str]) -> None:
+            output.append(stream.read())
+
+        self._readers = (
+            threading.Thread(
+                target=read_log,
+                args=(self._process.stderr, self._lines),
+                daemon=True,
+            ),
+            threading.Thread(
+                target=read_output,
+                args=(self._process.stdout, self._stdout),
+                daemon=True,
+            ),
+        )
+
+        for reader in self._readers:
+            reader.start()
+
+        _CANCEL_REQUESTED = False
+        _RUNNING_OPERATOR = self
+        window_manager = context.window_manager
+        self._timer = window_manager.event_timer_add(0.1, window=context.window)
+        window_manager.modal_handler_add(self)
+        self._set_status(
+            context,
+            f"Game shaders: reading {len(self._archives)} archives "
+            "- Esc to cancel",
+        )
+        return {"RUNNING_MODAL"}
+
+    def invoke(
+        self,
+        context: bpy.types.Context,
+        event: bpy.types.Event,
+    ) -> set[str]:
+        return self._start(context)
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        return self._start(context)
+
+    def modal(
+        self,
+        context: bpy.types.Context,
+        event: bpy.types.Event,
+    ) -> set[str]:
+        if event.type == "ESC" or _CANCEL_REQUESTED:
+            self._cleanup(context)
+            self.report({"INFO"}, "Game shaders cancelled.")
+            return {"CANCELLED"}
+
+        if event.type != "TIMER":
+            return {"PASS_THROUGH"}
+
+        latest = ""
+
+        while True:
+            try:
+                line = self._lines.get_nowait()
+            except queue.Empty:
+                break
+
+            archive = progress_archive(line, self._archives)
+
+            if archive is not None:
+                self._done.add(archive)
+
+            if line.strip():
+                latest = line.strip()
+
+        if latest:
+            reading = len(self._done) < len(self._archives)
+            self._set_status(
+                context,
+                (
+                    f"Game shaders: archive {len(self._done)} of "
+                    f"{len(self._archives)}"
+                    if reading
+                    else f"Game shaders: {latest[:80]}"
+                )
+                + " - Esc to cancel",
+            )
+
+        exit_code = self._process.poll()
+
+        if exit_code is None:
+            return {"RUNNING_MODAL"}
+
+        for reader in self._readers:
+            reader.join(timeout=5)
+
+        result = parse_result("".join(self._stdout), exit_code)
+        self._process = None
+
+        try:
+            return self._finish(context, result)
+        finally:
+            self._cleanup(context)
+
+    def cancel(self, context: bpy.types.Context) -> None:
+        self._cleanup(context)
+
+
+class SMO_OT_cancel_game_shaders(Operator):
+    bl_idname = "smo.cancel_game_shaders"
+    bl_label = "Cancel Game Shaders"
+    bl_description = "Stop building game shaders; the stage keeps its materials"
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        if not game_shader_build_is_running():
+            cls.poll_message_set("Game shaders are not being built")
+            return False
+
+        return True
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        request_game_shader_cancel()
+        return {"FINISHED"}
+
+
+class SMO_OT_check_game_shader_tool(Operator):
+    bl_idname = "smo.check_game_shader_tool"
+    bl_label = "Check Game Shader Tool"
+    bl_description = (
+        "Run smo-materials to show its version and whether this machine "
+        "has the OpenGL 4.5 that stage lighting needs"
+    )
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        tool = game_shader_tool_path(context)
+
+        if tool is None:
+            self.report({"ERROR"}, "smo-materials.exe was not found.")
+            return {"CANCELLED"}
+
+        try:
+            code, output = _run_tool_command(version_command(tool))
+            version = parse_result(output, code)
+            code, output = _run_tool_command(check_command(tool))
+            opengl = parse_result(output, code)
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.report({"ERROR"}, f"Could not run smo-materials: {exc}")
+            return {"CANCELLED"}
+
+        if not version.succeeded:
+            self.report({"ERROR"}, describe_failure(version))
+            return {"CANCELLED"}
+
+        if not opengl.succeeded:
+            self.report({"WARNING"}, describe_failure(opengl))
+            return {"FINISHED"}
+
+        self.report({"INFO"}, f"{version.message}; {opengl.message}")
+        return {"FINISHED"}
+
+
+class SMO_OT_open_game_shader_cache(Operator):
+    bl_idname = "smo.open_game_shader_cache"
+    bl_label = "Open Game Shader Cache"
+    bl_description = "Open the folder holding the game shader packages"
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        try:
+            path = game_shader_cache_directory(create=True)
+            bpy.ops.wm.path_open(filepath=str(path))
+            return {"FINISHED"}
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not open the cache: {exc}")
+            return {"CANCELLED"}
+
+
+def start_after_import(context: bpy.types.Context, root_name: str) -> None:
+    """Starts game shaders on a stage that just finished importing."""
+    try:
+        bpy.ops.smo.apply_game_shaders("INVOKE_DEFAULT", root_name=root_name)
+    except RuntimeError as exc:
+        print(f"[Odyssey Toolkit] Game shaders were not applied: {exc}")
+
+
+def draw_game_shader_box(layout: Any, context: bpy.types.Context) -> None:
+    box = layout.box()
+    box.label(text="Game Shaders", icon="SHADING_RENDERED")
+
+    if game_shader_build_is_running():
+        box.label(text=game_shader_status() or "Building", icon="TIME")
+        box.operator("smo.cancel_game_shaders", icon="CANCEL")
+        return
+
+    if game_shader_tool_path(context) is None:
+        box.label(
+            text="Set smo-materials.exe in the preferences.",
+            icon="INFO",
+        )
+        return
+
+    root = stage_root_for(context)
+
+    if root is None:
+        box.label(text="Select an imported stage object.", icon="INFO")
+        return
+
+    row = box.row()
+    row.scale_y = 1.25
+    row.operator(
+        "smo.apply_game_shaders",
+        text=(
+            "Reapply Game Shaders"
+            if root.get(ROOT_STATUS_PROPERTY)
+            else "Apply Game Shaders"
+        ),
+        icon="NODE_MATERIAL",
+    )
+
+
+def draw_game_shader_preferences(preferences: Any, layout: Any) -> None:
+    box = layout.box()
+    box.label(text="Game Shaders", icon="SHADING_RENDERED")
+    box.label(
+        text=(
+            "Rebuilds stage materials from Odyssey's shader programs "
+            "with smo-materials.exe (EEVEE)."
+        ),
+        icon="INFO",
+    )
+    box.prop(preferences, "game_shader_tool_path")
+    tool = game_shader_tool_path()
+
+    if tool is None:
+        row = box.row()
+        row.alert = True
+        row.label(
+            text=(
+                "Not found: choose smo-materials.exe, or install a build "
+                "that bundles it in bin/."
+            ),
+            icon="ERROR",
+        )
+    else:
+        box.label(text=str(tool), icon="CHECKMARK")
+
+    buttons = box.row(align=True)
+    buttons.operator(
+        "smo.check_game_shader_tool",
+        text="Check Tool",
+        icon="CHECKMARK",
+    )
+    buttons.operator(
+        "smo.open_game_shader_cache",
+        text="Open Package Folder",
+        icon="FILE_FOLDER",
+    )
+    box.label(text=str(game_shader_cache_directory()), icon="DISK_DRIVE")
+
+
+@persistent
+def follow_active_camera(scene: bpy.types.Scene, *_args: Any) -> None:
+    """Keeps game-shader skies on the scene's active camera."""
+    if scene is None or not scene.get(SKY_SCENE_PROPERTY):
+        return
+
+    from .game_shaders import package
+
+    package.follow_active_camera(scene)
+
+
+HANDLERS = (
+    bpy.app.handlers.depsgraph_update_post,
+    bpy.app.handlers.frame_change_pre,
+)
+
+CLASSES = (
+    SMO_OT_apply_game_shaders,
+    SMO_OT_cancel_game_shaders,
+    SMO_OT_check_game_shader_tool,
+    SMO_OT_open_game_shader_cache,
+)
+
+
+def register_game_shader_handlers() -> None:
+    for handlers in HANDLERS:
+        if follow_active_camera not in handlers:
+            handlers.append(follow_active_camera)
+
+
+def unregister_game_shader_handlers() -> None:
+    for handlers in HANDLERS:
+        if follow_active_camera in handlers:
+            handlers.remove(follow_active_camera)

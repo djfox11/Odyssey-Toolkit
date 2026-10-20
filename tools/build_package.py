@@ -6,9 +6,27 @@ import zipfile
 
 
 ROOT_FILES = ("LICENSE", "CHANGELOG.md")
+GAME_SHADER_TOOL_FILES = ("smo-materials.exe", "THIRD_PARTY_NOTICES.md")
+GAME_SHADER_TOOL_MEMBER = PurePosixPath("bin")
 
 
-def package_files(source: Path) -> tuple[tuple[Path, PurePosixPath], ...]:
+def game_shader_tool_files(
+    directory: Path,
+) -> tuple[tuple[Path, PurePosixPath], ...]:
+    """smo-materials.exe and its notices, packaged under bin/."""
+    files: list[tuple[Path, PurePosixPath]] = []
+    for name in GAME_SHADER_TOOL_FILES:
+        path = directory / name
+        if not path.is_file():
+            raise ValueError(f"game shader tool file does not exist: {path}")
+        files.append((path, GAME_SHADER_TOOL_MEMBER / name))
+    return tuple(files)
+
+
+def package_files(
+    source: Path,
+    game_shader_tool: Path | None = None,
+) -> tuple[tuple[Path, PurePosixPath], ...]:
     files: list[tuple[Path, PurePosixPath]] = []
     for path in sorted(source.rglob("*")):
         relative_path = path.relative_to(source)
@@ -16,7 +34,14 @@ def package_files(source: Path) -> tuple[tuple[Path, PurePosixPath], ...]:
             continue
         if "__pycache__" in relative_path.parts or path.suffix == ".pyc":
             continue
+        if game_shader_tool is not None and (
+            relative_path.parts[:1] == GAME_SHADER_TOOL_MEMBER.parts
+        ):
+            continue
         files.append((path, PurePosixPath(relative_path.as_posix())))
+
+    if game_shader_tool is not None:
+        files.extend(game_shader_tool_files(game_shader_tool))
 
     repository_root = source.parent
     for name in ROOT_FILES:
@@ -27,7 +52,12 @@ def package_files(source: Path) -> tuple[tuple[Path, PurePosixPath], ...]:
     return tuple(files)
 
 
-def build_archive(source: Path, archive_path: Path) -> None:
+def build_archive(
+    source: Path,
+    archive_path: Path,
+    game_shader_tool: Path | None = None,
+) -> None:
+    files = package_files(source, game_shader_tool)
     archive_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(
         archive_path,
@@ -35,7 +65,7 @@ def build_archive(source: Path, archive_path: Path) -> None:
         compression=zipfile.ZIP_DEFLATED,
         compresslevel=9,
     ) as archive:
-        for source_path, member_path in package_files(source):
+        for source_path, member_path in files:
             archive.write(source_path, member_path.as_posix())
 
 
@@ -45,12 +75,20 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument(
+        "--game-shader-tool",
+        type=Path,
+        help=(
+            "Folder holding a published smo-materials.exe and its "
+            "THIRD_PARTY_NOTICES.md, bundled under bin/"
+        ),
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    build_archive(args.source, args.archive)
+    build_archive(args.source, args.archive, args.game_shader_tool)
     print(f"Built package: {args.archive}")
     return 0
 
