@@ -1042,9 +1042,10 @@ def draw_game_shader_box(layout: Any, context: bpy.types.Context) -> None:
 
 
 class _SearchSetting:
-    """A search popup setting one of the scene's Odyssey settings."""
+    """A search popup setting one of the scene's Odyssey settings. Each
+    operator names bl_property itself: Blender reads it from the class's own
+    attributes, never from a base class."""
 
-    bl_property = "selection"
     setting = ""
 
     def invoke(
@@ -1082,6 +1083,7 @@ class SMO_OT_select_game_shader_stage(_SearchSetting, Operator):
     bl_idname = "smo.select_game_shader_stage"
     bl_label = "Search Lighting Stages"
     bl_description = "Search for the stage whose lighting to use"
+    bl_property = "selection"
     setting = "game_shader_lighting_stage"
 
     selection: EnumProperty(name="Stage", items=_stage_items)
@@ -1091,6 +1093,7 @@ class SMO_OT_select_game_shader_scenario(_SearchSetting, Operator):
     bl_idname = "smo.select_game_shader_scenario"
     bl_label = "Search Lighting Scenarios"
     bl_description = "Search for the scenario whose lighting to use"
+    bl_property = "selection"
     setting = "game_shader_lighting_scenario"
 
     selection: EnumProperty(name="Scenario", items=_scenario_items)
@@ -1100,6 +1103,7 @@ class SMO_OT_select_game_shader_preset(_SearchSetting, Operator):
     bl_idname = "smo.select_game_shader_preset"
     bl_label = "Search Graphics Presets"
     bl_description = "Search for the graphics preset to light with"
+    bl_property = "selection"
     setting = "game_shader_lighting_preset"
 
     selection: EnumProperty(name="Preset", items=_preset_items)
