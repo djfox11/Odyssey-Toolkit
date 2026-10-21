@@ -47,6 +47,12 @@ COLLECTION_GROUP_KEY = "GAME_SHADERS"
 MESH_ARCHIVE_PROPERTY = "smo_source_archive"
 ROOT_STATUS_PROPERTY = "smo_game_shaders"
 SKY_SCENE_PROPERTY = "smo_game_shader_sky"
+PLACEMENT_LIST_PROPERTY = "smo_placement_list"
+SKY_PLACEMENT_LIST = "SkyList"
+SKY_ACTOR_CLASS = "Sky"
+# The camera's far clip as a multiple of the sky's radius, so the sky shows at
+# game size (game_shaders.package keeps it within half the far clip).
+SKY_CLIP_MARGIN = 2.1
 CHECK_TIMEOUT_SECONDS = 60
 
 _RUNNING_OPERATOR: Any | None = None
@@ -112,6 +118,74 @@ def stage_mesh_objects(root: Any) -> list[bpy.types.Object]:
         and obj.data is not None
         and obj.data.get(MESH_ARCHIVE_PROPERTY)
     ]
+
+
+def sky_list_objects(
+    objects: list[bpy.types.Object],
+) -> tuple[list[bpy.types.Object], list[bpy.types.Object]] | None:
+    """The stage's SkyList models, which the game draws in its sky pass
+    behind everything: the Sky actors (cloud domes, a sun), which follow the
+    camera, and the distant scenery, which stays put. None for stages
+    imported before placements recorded their list."""
+    collections = [
+        collection
+        for obj in objects
+        for collection in obj.users_collection
+    ]
+
+    if not any(PLACEMENT_LIST_PROPERTY in c for c in collections):
+        return None
+
+    layers: list[bpy.types.Object] = []
+    scenery: list[bpy.types.Object] = []
+
+    for obj in objects:
+        placement = next(
+            (
+                c
+                for c in obj.users_collection
+                if c.get(PLACEMENT_LIST_PROPERTY) == SKY_PLACEMENT_LIST
+            ),
+            None,
+        )
+
+        if placement is None:
+            continue
+
+        if placement.get("smo_parameter_config_name") == SKY_ACTOR_CLASS:
+            layers.append(obj)
+        else:
+            scenery.append(obj)
+
+    return layers, scenery
+
+
+def _fit_camera_to_sky(
+    scene: bpy.types.Scene,
+    radius: float | None,
+) -> str | None:
+    """Raises the active camera's far clip so the sky shows at game size."""
+    camera = scene.camera
+
+    if radius is None:
+        return None
+
+    if camera is None or camera.type != "CAMERA":
+        return (
+            "the sky follows the scene's camera: add one and look through "
+            "it to see the sky around you"
+        )
+
+    needed = radius * SKY_CLIP_MARGIN
+
+    if camera.data.clip_end >= needed:
+        return None
+
+    camera.data.clip_end = needed
+    return (
+        f"raised {camera.name}'s Clip End to {needed:,.0f} m so the sky "
+        "shows at game size"
+    )
 
 
 def _process_flags() -> int:
@@ -196,6 +270,16 @@ def apply_package(
         uv_maps=UV_MAPS,
         color=COLOUR_ATTRIBUTE,
     )
+    sky_list = sky_list_objects(objects)
+
+    if sky_list is None:
+        report(
+            "this stage was imported by an older Odyssey Toolkit: re-import "
+            "it so its cloud domes and distant scenery sit behind the sky"
+        )
+
+    sky_layers, sky_scenery = sky_list or ((), ())
+
     count = package.apply(
         package_path,
         objects,
@@ -203,7 +287,18 @@ def apply_package(
         GAME_UNIT_SCALE,
         report=report,
         collection=collection,
+        sky_layers=sky_layers,
+        sky_scenery=sky_scenery,
     )
+    camera_note = _fit_camera_to_sky(
+        context.scene,
+        package.sky_radius(collection),
+    )
+
+    if camera_note:
+        report(camera_note)
+
+    package.follow_active_camera(context.scene, force=True)
     context.scene[SKY_SCENE_PROPERTY] = True
     root[ROOT_STATUS_PROPERTY] = str(package_path)
 

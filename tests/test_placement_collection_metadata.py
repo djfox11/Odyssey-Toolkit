@@ -54,6 +54,7 @@ def classified_placement() -> object:
         unit_config_name="CapFlowerBloom",
         unit_config={"ParameterConfigName": "CapFlowerBloom"},
         model_name=None,
+        category="ObjectList",
         stage_layer="Common",
         source_stage_name="PeachWorldHomeStage",
         raw={},
@@ -97,6 +98,7 @@ class PlacementCollectionMetadataTests(unittest.TestCase):
         )
         self.assertEqual(collection["smo_representation"], "STATIC_MODEL")
         self.assertEqual(collection["smo_import_category"], "GAMEPLAY")
+        self.assertEqual(collection["smo_placement_list"], "ObjectList")
         self.assertIn(
             "CapFlowerBloom.szs",
             str(collection["smo_resource_archive"]),

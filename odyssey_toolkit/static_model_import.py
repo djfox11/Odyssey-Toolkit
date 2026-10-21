@@ -4671,6 +4671,7 @@ def _set_placement_collection_properties(
     )
     collection["smo_model_name"] = placement.model_name or ""
     collection["smo_import_category"] = classified.category.value
+    collection["smo_placement_list"] = placement.category
     collection["smo_stage_layer"] = placement.stage_layer
     collection["smo_source_stage_name"] = placement.source_stage_name
     collection["smo_synthesised_sky"] = bool(
