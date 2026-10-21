@@ -941,6 +941,15 @@ class SMOAddonPreferences(AddonPreferences):
         shader_box.prop(self, "experimental_cloth_nov")
 
 
+def on_game_shader_shadows_changed(
+    self: "SMOProperties",
+    context: bpy.types.Context,
+) -> None:
+    from .game_shader_apply import set_game_shader_shadows
+
+    set_game_shader_shadows(context.scene, bool(self.game_shader_shadows))
+
+
 class SMOProperties(PropertyGroup):
     romfs_path: StringProperty(
         name="ROMFS",
@@ -1029,6 +1038,18 @@ class SMOProperties(PropertyGroup):
             "own shaders with smo-materials (EEVEE)"
         ),
         default=False,
+    )
+
+    game_shader_shadows: BoolProperty(
+        name="Sun shadows",
+        description=(
+            "Shadow the game sun on game-shader materials, from EEVEE's "
+            "shadow of the light-linked SMO Sun Shadow lamp (its Angle "
+            "sets the softness). Materials applied with this off compile "
+            "about twice as fast; reapply to add shadows later"
+        ),
+        default=True,
+        update=on_game_shader_shadows_changed,
     )
     worlds_loaded: BoolProperty(
         default=False,

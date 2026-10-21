@@ -50,6 +50,15 @@ SKY_SCENE_PROPERTY = "smo_game_shader_sky"
 PLACEMENT_LIST_PROPERTY = "smo_placement_list"
 SKY_PLACEMENT_LIST = "SkyList"
 SKY_ACTOR_CLASS = "Sky"
+# Sun shadows on a whole stage: EEVEE's shadow pool and resolution scale that
+# fit the game-shader sun's shadow maps out to the sky (measured on Mushroom
+# Kingdom: about 4,300 pages of 4,096 at full scale), and the property keeping
+# which stage lights had their own shadows turned off meanwhile.
+SHADOW_POOL_SIZE = "1024"
+SHADOW_RESOLUTION_SCALE = 0.75
+STAGE_LIGHT_SHADOW_PROPERTY = "smo_shadow_before_game_shaders"
+SHADOWS_BUILT_PROPERTY = "smo_game_shader_shadows_built"
+
 # The camera's far clip as a multiple of the sky's radius, so the sky shows at
 # game size (game_shaders.package keeps it within half the far clip).
 SKY_CLIP_MARGIN = 2.1
@@ -188,6 +197,61 @@ def _fit_camera_to_sky(
     )
 
 
+def set_game_shader_shadows(
+    scene: bpy.types.Scene,
+    enabled: bool,
+) -> list[str]:
+    """Turns game-shader sun shadows on or off. While on, the Toolkit's own
+    stage lights cast no shadows (they don't light game-shader materials,
+    and their shadow maps would crowd EEVEE's shadow pool), and the pool and
+    resolution scale are set to fit a stage. Returns what changed."""
+    from .game_shaders import package
+
+    package.set_sun_shadows(scene, enabled)
+    changes: list[str] = []
+    paused = 0
+    # Materials built without shadows (applied while off) have no lamp:
+    # nothing to make room for until they're reapplied.
+    enabled = enabled and any(
+        obj.get(package.SHADOW_LAMP) for obj in scene.objects
+    )
+
+    for obj in scene.objects:
+        if obj.type != "LIGHT" or not obj.get("smo_stage_lighting_generated"):
+            continue
+
+        if enabled and obj.data.use_shadow:
+            obj[STAGE_LIGHT_SHADOW_PROPERTY] = True
+            obj.data.use_shadow = False
+            paused += 1
+        elif not enabled and obj.get(STAGE_LIGHT_SHADOW_PROPERTY):
+            obj.data.use_shadow = True
+            del obj[STAGE_LIGHT_SHADOW_PROPERTY]
+
+    if paused:
+        changes.append(
+            f"turned off the shadows of {paused} Toolkit stage lights while "
+            "game-shader shadows are on (they don't light game-shader "
+            "materials)"
+        )
+
+    if enabled:
+        eevee = scene.eevee
+
+        if int(eevee.shadow_pool_size) < int(SHADOW_POOL_SIZE):
+            eevee.shadow_pool_size = SHADOW_POOL_SIZE
+            changes.append("set EEVEE's shadow pool to 1 GB")
+
+        if eevee.shadow_resolution_scale > SHADOW_RESOLUTION_SCALE:
+            eevee.shadow_resolution_scale = SHADOW_RESOLUTION_SCALE
+            changes.append(
+                f"set EEVEE's shadow resolution scale to "
+                f"{SHADOW_RESOLUTION_SCALE}"
+            )
+
+    return changes
+
+
 def _process_flags() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
@@ -280,16 +344,26 @@ def apply_package(
 
     sky_layers, sky_scenery = sky_list or ((), ())
 
-    count = package.apply(
-        package_path,
-        objects,
-        inputs,
-        GAME_UNIT_SCALE,
-        report=report,
-        collection=collection,
-        sky_layers=sky_layers,
-        sky_scenery=sky_scenery,
-    )
+    # Shadow nodes roughly double each material's shader compile, so they
+    # are only built in while sun shadows are on.
+    shadows = bool(context.scene.smo_settings.game_shader_shadows)
+    graph.SUN_SHADOWS = shadows
+
+    try:
+        count = package.apply(
+            package_path,
+            objects,
+            inputs,
+            GAME_UNIT_SCALE,
+            report=report,
+            collection=collection,
+            sky_layers=sky_layers,
+            sky_scenery=sky_scenery,
+        )
+    finally:
+        graph.SUN_SHADOWS = True
+
+    root[SHADOWS_BUILT_PROPERTY] = shadows
     camera_note = _fit_camera_to_sky(
         context.scene,
         package.sky_radius(collection),
@@ -299,6 +373,12 @@ def apply_package(
         report(camera_note)
 
     package.follow_active_camera(context.scene, force=True)
+    for change in set_game_shader_shadows(
+        context.scene,
+        bool(context.scene.smo_settings.game_shader_shadows),
+    ):
+        report(change)
+
     context.scene[SKY_SCENE_PROPERTY] = True
     root[ROOT_STATUS_PROPERTY] = str(package_path)
 
@@ -777,6 +857,18 @@ def draw_game_shader_box(layout: Any, context: bpy.types.Context) -> None:
         box.label(text="Select an imported stage object.", icon="INFO")
         return
 
+    settings = context.scene.smo_settings
+    box.prop(settings, "game_shader_shadows")
+
+    if (
+        settings.game_shader_shadows
+        and root.get(ROOT_STATUS_PROPERTY)
+        and not root.get(SHADOWS_BUILT_PROPERTY, True)
+    ):
+        box.label(
+            text="Reapply to build sun shadows into the materials.",
+            icon="INFO",
+        )
     row = box.row()
     row.scale_y = 1.25
     row.operator(
