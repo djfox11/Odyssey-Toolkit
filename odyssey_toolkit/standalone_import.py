@@ -583,6 +583,17 @@ class SMO_OT_import_test_model(Operator):
                     f"Imported {object_count} meshes from {model_path.name}.",
                 )
 
+            if bool(
+                getattr(
+                    context.scene.smo_settings,
+                    "apply_game_shaders_standalone",
+                    False,
+                )
+            ):
+                from .game_shader_apply import start_after_import
+
+                start_after_import(context, "")
+
             return {"FINISHED"}
 
         except Exception as exc:

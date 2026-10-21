@@ -941,6 +941,27 @@ class SMOAddonPreferences(AddonPreferences):
         shader_box.prop(self, "experimental_cloth_nov")
 
 
+from .game_shader_lighting import SOURCE_ITEMS as GAME_SHADER_LIGHTING_SOURCES
+
+
+def game_shader_lighting_scenario_items(
+    self: "SMOProperties",
+    context: bpy.types.Context | None,
+) -> list[EnumItem]:
+    from .game_shader_lighting import scenario_enum_items
+
+    return scenario_enum_items(self, context)
+
+
+def game_shader_lighting_preset_items(
+    self: "SMOProperties",
+    context: bpy.types.Context | None,
+) -> list[EnumItem]:
+    from .game_shader_lighting import preset_enum_items
+
+    return preset_enum_items(self, context)
+
+
 def on_game_shader_shadows_changed(
     self: "SMOProperties",
     context: bpy.types.Context,
@@ -1050,6 +1071,39 @@ class SMOProperties(PropertyGroup):
         ),
         default=True,
         update=on_game_shader_shadows_changed,
+    )
+
+    game_shader_lighting_source: EnumProperty(
+        name="Lighting",
+        description="The lighting game shaders give standalone models",
+        items=GAME_SHADER_LIGHTING_SOURCES,
+    )
+
+    game_shader_lighting_stage: EnumProperty(
+        name="Lighting Stage",
+        description="The stage whose lighting standalone models get",
+        items=kingdom_enum_items,
+    )
+
+    game_shader_lighting_scenario: EnumProperty(
+        name="Lighting Scenario",
+        description="The scenario whose lighting standalone models get",
+        items=game_shader_lighting_scenario_items,
+    )
+
+    game_shader_lighting_preset: EnumProperty(
+        name="Graphics Preset",
+        description="The graphics preset standalone models are lit with",
+        items=game_shader_lighting_preset_items,
+    )
+
+    apply_game_shaders_standalone: BoolProperty(
+        name="After import",
+        description=(
+            "Apply game shaders to each standalone import as it finishes, "
+            "with the lighting chosen here"
+        ),
+        default=False,
     )
     worlds_loaded: BoolProperty(
         default=False,
@@ -2586,6 +2640,8 @@ class SMO_PT_models_and_animations(Panel):
 
         if import_running:
             layout.label(text="Stage import in progress", icon="INFO")
+        else:
+            draw_model_game_shader_box(layout, context)
 
 
 def _active_stage_import_root(context: bpy.types.Context) -> Any | None:
@@ -2723,6 +2779,7 @@ from .bfres_camera_import import (
 from .game_shader_apply import (
     CLASSES as GAME_SHADER_CLASSES,
     draw_game_shader_box,
+    draw_model_game_shader_box,
     register_game_shader_handlers,
     unregister_game_shader_handlers,
 )

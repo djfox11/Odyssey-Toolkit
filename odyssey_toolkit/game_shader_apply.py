@@ -21,9 +21,14 @@ from typing import Any
 
 import bpy
 from bpy.app.handlers import persistent
-from bpy.props import StringProperty
+from bpy.props import EnumProperty, StringProperty
 from bpy.types import Operator
 
+from .game_shader_lighting import (
+    SOURCE_PRESET,
+    SOURCE_STAGE,
+    standalone_lighting,
+)
 from .game_shader_tool import (
     COLOUR_ATTRIBUTE,
     UV_MAPS,
@@ -32,6 +37,7 @@ from .game_shader_tool import (
     describe_failure,
     export_command,
     lighting_spec,
+    model_package_directory,
     package_directory,
     parse_result,
     progress_archive,
@@ -127,6 +133,40 @@ def stage_mesh_objects(root: Any) -> list[bpy.types.Object]:
         and obj.data is not None
         and obj.data.get(MESH_ARCHIVE_PROPERTY)
     ]
+
+
+def _in_stage(obj: bpy.types.Object) -> bool:
+    while obj is not None:
+        if obj.get("smo_stage_name") and obj.get("smo_import_status"):
+            return True
+        obj = obj.parent
+
+    return False
+
+
+def model_mesh_objects(
+    context: bpy.types.Context,
+) -> list[bpy.types.Object]:
+    """The selected standalone imports' meshes (with their children), not
+    those of an imported stage."""
+    seen: set[str] = set()
+    meshes: list[bpy.types.Object] = []
+
+    for selected in getattr(context, "selected_objects", ()) or ():
+        for obj in (selected, *selected.children_recursive):
+            if (
+                obj.name in seen
+                or obj.type != "MESH"
+                or obj.data is None
+                or not obj.data.get(MESH_ARCHIVE_PROPERTY)
+                or _in_stage(obj)
+            ):
+                continue
+
+            seen.add(obj.name)
+            meshes.append(obj)
+
+    return meshes
 
 
 def sky_list_objects(
@@ -311,20 +351,25 @@ def _show_compositor(context: bpy.types.Context) -> None:
                     space.shading.use_compositor = "ALWAYS"
 
 
-def apply_package(
+def _apply(
     context: bpy.types.Context,
-    root: Any,
+    objects: list[bpy.types.Object],
     package_path: Path,
     report: Any,
+    parent_collection: bpy.types.Collection,
+    status_owners: list[Any],
+    sky_list: tuple[list[Any], list[Any]] | None = None,
+    fit_camera: bool = False,
 ) -> int:
+    """Puts a package's materials on objects, with its sky, lighting and
+    compositor stage in a Game Shaders collection under parent_collection;
+    status_owners record what was applied."""
     from . import get_or_create_named_import_collection
     from .game_shaders import graph, package
     from .stage_data import GAME_UNIT_SCALE
 
-    objects = stage_mesh_objects(root)
-    stage_collection = root.users_collection[0]
     collection = get_or_create_named_import_collection(
-        stage_collection,
+        parent_collection,
         COLLECTION_LABEL,
         COLLECTION_GROUP_KEY,
     )
@@ -334,14 +379,6 @@ def apply_package(
         uv_maps=UV_MAPS,
         color=COLOUR_ATTRIBUTE,
     )
-    sky_list = sky_list_objects(objects)
-
-    if sky_list is None:
-        report(
-            "this stage was imported by an older Odyssey Toolkit: re-import "
-            "it so its cloud domes and distant scenery sit behind the sky"
-        )
-
     sky_layers, sky_scenery = sky_list or ((), ())
 
     # Shadow nodes roughly double each material's shader compile, so they
@@ -363,29 +400,60 @@ def apply_package(
     finally:
         graph.SUN_SHADOWS = True
 
-    root[SHADOWS_BUILT_PROPERTY] = shadows
-    camera_note = _fit_camera_to_sky(
-        context.scene,
-        package.sky_radius(collection),
-    )
+    if fit_camera:
+        camera_note = _fit_camera_to_sky(
+            context.scene,
+            package.sky_radius(collection),
+        )
 
-    if camera_note:
-        report(camera_note)
+        if camera_note:
+            report(camera_note)
 
     package.follow_active_camera(context.scene, force=True)
-    for change in set_game_shader_shadows(
-        context.scene,
-        bool(context.scene.smo_settings.game_shader_shadows),
-    ):
+
+    for change in set_game_shader_shadows(context.scene, shadows):
         report(change)
 
     context.scene[SKY_SCENE_PROPERTY] = True
-    root[ROOT_STATUS_PROPERTY] = str(package_path)
+
+    for owner in status_owners:
+        owner[ROOT_STATUS_PROPERTY] = str(package_path)
+        owner[SHADOWS_BUILT_PROPERTY] = shadows
 
     for change in _set_render_settings(context.scene):
         report(change)
 
     _show_compositor(context)
+    return count
+
+
+def apply_package(
+    context: bpy.types.Context,
+    root: Any,
+    package_path: Path,
+    report: Any,
+) -> int:
+    """Game shaders on an imported stage: its sky list behind the stage, and
+    the camera's far clip raised so the sky shows at game size."""
+    objects = stage_mesh_objects(root)
+    sky_list = sky_list_objects(objects)
+
+    if sky_list is None:
+        report(
+            "this stage was imported by an older Odyssey Toolkit: re-import "
+            "it so its cloud domes and distant scenery sit behind the sky"
+        )
+
+    count = _apply(
+        context,
+        objects,
+        package_path,
+        report,
+        root.users_collection[0],
+        [root],
+        sky_list,
+        fit_camera=True,
+    )
 
     if not root.get("smo_custom_normals_enabled", True):
         report(
@@ -397,13 +465,33 @@ def apply_package(
     return count
 
 
+def apply_model_package(
+    context: bpy.types.Context,
+    objects: list[bpy.types.Object],
+    package_path: Path,
+    report: Any,
+) -> int:
+    """Game shaders on standalone imports. Their sky shrinks to fit the
+    camera's far clip (follow_active_camera) rather than raising it: it only
+    has to sit behind a model."""
+    return _apply(
+        context,
+        objects,
+        package_path,
+        report,
+        objects[0].users_collection[0],
+        objects,
+    )
+
+
 class SMO_OT_apply_game_shaders(Operator):
     bl_idname = "smo.apply_game_shaders"
     bl_label = "Apply Game Shaders"
     bl_description = (
-        "Rebuild the imported stage's materials from Odyssey's own shader "
-        "programs, with the scenario's lighting, sky, fog and tone mapping "
-        "(runs smo-materials in the background; EEVEE)"
+        "Rebuild the imported stage's (or the selected standalone models') "
+        "materials from Odyssey's own shader programs, with the lighting, "
+        "sky, fog and tone mapping (runs smo-materials in the background; "
+        "EEVEE)"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -422,6 +510,7 @@ class SMO_OT_apply_game_shaders(Operator):
     _archives: frozenset[str] = frozenset()
     _done: set[str] | None = None
     _root_name = ""
+    _model_names: tuple[str, ...] = ()
     _started_at = 0.0
 
     @classmethod
@@ -495,7 +584,7 @@ class SMO_OT_apply_game_shaders(Operator):
         root = self._root(context)
 
         if root is None:
-            return "Select an object from an imported stage first."
+            return self._prepare_models(context)
 
         objects = stage_mesh_objects(root)
         archives = sorted_archives(
@@ -541,6 +630,54 @@ class SMO_OT_apply_game_shaders(Operator):
             lighting_spec(lighting_stage, scenario),
         )
         self._root_name = root.name
+        self._model_names = ()
+        self._archives = frozenset(archives)
+        self._done = set()
+        return command, output
+
+    def _prepare_models(
+        self,
+        context: bpy.types.Context,
+    ) -> tuple[list[str], Path] | str:
+        from . import get_addon_preferences, resolve_romfs_root
+
+        objects = model_mesh_objects(context)
+
+        if not objects:
+            return (
+                "Select an object from an imported stage, or a standalone "
+                "model imported from the ROMFS."
+            )
+
+        archives = sorted_archives(
+            obj.data[MESH_ARCHIVE_PROPERTY] for obj in objects
+        )
+        romfs_root = resolve_romfs_root(
+            str(context.scene.smo_settings.romfs_path).strip()
+            or str(getattr(get_addon_preferences(context), "romfs_path", ""))
+        )
+        lighting, description = standalone_lighting(
+            context.scene.smo_settings
+        )
+        output = model_package_directory(
+            game_shader_cache_directory(create=True),
+            archives,
+            lighting,
+        )
+        archive_list = write_archive_list(output, archives)
+        command = export_command(
+            game_shader_tool_path(context),
+            romfs_root,
+            output,
+            archive_list,
+            lighting,
+        )
+        print(
+            f"[Odyssey Toolkit] Game shaders for {', '.join(archives)} "
+            f"with {description}"
+        )
+        self._root_name = ""
+        self._model_names = tuple(obj.name for obj in objects)
         self._archives = frozenset(archives)
         self._done = set()
         return command, output
@@ -554,22 +691,38 @@ class SMO_OT_apply_game_shaders(Operator):
             self.report({"ERROR"}, describe_failure(result))
             return {"CANCELLED"}
 
-        root = bpy.data.objects.get(self._root_name)
+        root = bpy.data.objects.get(self._root_name) if self._root_name else None
+        models = [
+            obj
+            for obj in map(bpy.data.objects.get, self._model_names)
+            if obj is not None
+        ]
 
-        if root is None:
-            self.report({"ERROR"}, "The stage was removed while building.")
+        if root is None and not models:
+            self.report(
+                {"ERROR"},
+                "The stage or models were removed while building.",
+            )
             return {"CANCELLED"}
 
         self._set_status(context, "Building game shader materials")
         warnings: list[str] = []
 
         try:
-            count = apply_package(
-                context,
-                root,
-                result.package_path,
-                warnings.append,
-            )
+            if root is not None:
+                count = apply_package(
+                    context,
+                    root,
+                    result.package_path,
+                    warnings.append,
+                )
+            else:
+                count = apply_model_package(
+                    context,
+                    models,
+                    result.package_path,
+                    warnings.append,
+                )
         except Exception as exc:
             print("[Odyssey Toolkit] Failed to apply game shaders:")
             traceback.print_exc()
@@ -854,7 +1007,13 @@ def draw_game_shader_box(layout: Any, context: bpy.types.Context) -> None:
     root = stage_root_for(context)
 
     if root is None:
-        box.label(text="Select an imported stage object.", icon="INFO")
+        box.label(
+            text=(
+                "Select an imported stage object (standalone models: "
+                "Assets & Animations)."
+            ),
+            icon="INFO",
+        )
         return
 
     settings = context.scene.smo_settings
@@ -878,6 +1037,161 @@ def draw_game_shader_box(layout: Any, context: bpy.types.Context) -> None:
             if root.get(ROOT_STATUS_PROPERTY)
             else "Apply Game Shaders"
         ),
+        icon="NODE_MATERIAL",
+    )
+
+
+class _SearchSetting:
+    """A search popup setting one of the scene's Odyssey settings."""
+
+    bl_property = "selection"
+    setting = ""
+
+    def invoke(
+        self,
+        context: bpy.types.Context,
+        _event: bpy.types.Event,
+    ) -> set[str]:
+        context.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        setattr(context.scene.smo_settings, self.setting, self.selection)
+        return {"FINISHED"}
+
+
+def _stage_items(self: Any, context: bpy.types.Context) -> list[Any]:
+    from . import kingdom_enum_items
+
+    return kingdom_enum_items(context.scene.smo_settings, context)
+
+
+def _scenario_items(self: Any, context: bpy.types.Context) -> list[Any]:
+    from .game_shader_lighting import scenario_enum_items
+
+    return scenario_enum_items(context.scene.smo_settings, context)
+
+
+def _preset_items(self: Any, context: bpy.types.Context) -> list[Any]:
+    from .game_shader_lighting import preset_enum_items
+
+    return preset_enum_items(context.scene.smo_settings, context)
+
+
+class SMO_OT_select_game_shader_stage(_SearchSetting, Operator):
+    bl_idname = "smo.select_game_shader_stage"
+    bl_label = "Search Lighting Stages"
+    bl_description = "Search for the stage whose lighting to use"
+    setting = "game_shader_lighting_stage"
+
+    selection: EnumProperty(name="Stage", items=_stage_items)
+
+
+class SMO_OT_select_game_shader_scenario(_SearchSetting, Operator):
+    bl_idname = "smo.select_game_shader_scenario"
+    bl_label = "Search Lighting Scenarios"
+    bl_description = "Search for the scenario whose lighting to use"
+    setting = "game_shader_lighting_scenario"
+
+    selection: EnumProperty(name="Scenario", items=_scenario_items)
+
+
+class SMO_OT_select_game_shader_preset(_SearchSetting, Operator):
+    bl_idname = "smo.select_game_shader_preset"
+    bl_label = "Search Graphics Presets"
+    bl_description = "Search for the graphics preset to light with"
+    setting = "game_shader_lighting_preset"
+
+    selection: EnumProperty(name="Preset", items=_preset_items)
+
+
+def _item_label(items: list[Any], identifier: str, fallback: str) -> str:
+    return next(
+        (item[1] for item in items if item[0] == identifier and item[0] != "__NONE__"),
+        fallback,
+    )
+
+
+def draw_model_game_shader_box(
+    layout: Any,
+    context: bpy.types.Context,
+) -> None:
+    """Game shaders for standalone imports, with their lighting choice."""
+    box = layout.box()
+    box.label(text="Game Shaders", icon="SHADING_RENDERED")
+
+    if game_shader_build_is_running():
+        box.label(text=game_shader_status() or "Building", icon="TIME")
+        box.operator("smo.cancel_game_shaders", icon="CANCEL")
+        return
+
+    if game_shader_tool_path(context) is None:
+        box.label(
+            text="Set smo-materials.exe in the preferences.",
+            icon="INFO",
+        )
+        return
+
+    settings = context.scene.smo_settings
+    box.prop(settings, "game_shader_lighting_source", text="Lighting")
+    source = str(settings.game_shader_lighting_source)
+
+    if source == SOURCE_STAGE:
+        box.operator(
+            "smo.select_game_shader_stage",
+            text=_item_label(
+                _stage_items(None, context),
+                str(settings.game_shader_lighting_stage),
+                "Choose a stage",
+            ),
+            icon="WORLD",
+        )
+        box.operator(
+            "smo.select_game_shader_scenario",
+            text=_item_label(
+                _scenario_items(None, context),
+                str(settings.game_shader_lighting_scenario),
+                "Choose a scenario",
+            ),
+            icon="VIEWZOOM",
+        )
+    elif source == SOURCE_PRESET:
+        box.operator(
+            "smo.select_game_shader_preset",
+            text=_item_label(
+                _preset_items(None, context),
+                str(settings.game_shader_lighting_preset),
+                "Choose a preset",
+            ),
+            icon="LIGHT_SUN",
+        )
+
+    row = box.row(align=True)
+    row.prop(settings, "game_shader_shadows")
+    row.prop(settings, "apply_game_shaders_standalone")
+    models = model_mesh_objects(context)
+
+    if not models:
+        box.label(text="Select an imported standalone model.", icon="INFO")
+        return
+
+    applied = any(obj.get(ROOT_STATUS_PROPERTY) for obj in models)
+
+    if (
+        settings.game_shader_shadows
+        and applied
+        and not all(obj.get(SHADOWS_BUILT_PROPERTY, True) for obj in models)
+    ):
+        box.label(
+            text="Reapply to build sun shadows into the materials.",
+            icon="INFO",
+        )
+
+    row = box.row()
+    row.scale_y = 1.25
+    row.operator(
+        "smo.apply_game_shaders",
+        text="Reapply Game Shaders" if applied else "Apply Game Shaders",
         icon="NODE_MATERIAL",
     )
 
@@ -943,6 +1257,9 @@ CLASSES = (
     SMO_OT_cancel_game_shaders,
     SMO_OT_check_game_shader_tool,
     SMO_OT_open_game_shader_cache,
+    SMO_OT_select_game_shader_stage,
+    SMO_OT_select_game_shader_scenario,
+    SMO_OT_select_game_shader_preset,
 )
 
 

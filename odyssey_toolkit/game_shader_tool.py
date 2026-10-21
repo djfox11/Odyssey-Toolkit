@@ -9,8 +9,9 @@ parsing can be unit tested.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 from typing import Iterable
 
@@ -18,6 +19,9 @@ from typing import Iterable
 TOOL_FILE_NAME = "smo-materials.exe"
 BUNDLED_TOOL_RELATIVE_PATH = Path("bin") / TOOL_FILE_NAME
 ARCHIVE_LIST_NAME = "archives.txt"
+PRESET_PREFIX = "preset:"
+# GraphicsPreset.szs also holds an index of the presets, which isn't one.
+PRESET_INDEX_NAME = "GraphicsPresetList"
 UV_MAPS = ("UVMap", "UVMap.001", "UVMap.002")
 COLOUR_ATTRIBUTE = "Color"
 
@@ -66,6 +70,22 @@ def lighting_spec(stage_name: str | None, scenario_number: int) -> str:
     return f"{stage_name}/scenario{int(scenario_number)}"
 
 
+def preset_spec(preset_name: str) -> str:
+    """The tool's --lighting value for a graphics preset by name."""
+    return f"{PRESET_PREFIX}{preset_name}"
+
+
+def preset_names_from_files(file_names: Iterable[str]) -> tuple[str, ...]:
+    """The graphics presets in GraphicsPreset.szs, from its file names."""
+    names = {
+        PurePosixPath(name).stem
+        for name in file_names
+        if PurePosixPath(name).suffix == ".byml"
+    }
+    names.discard(PRESET_INDEX_NAME)
+    return tuple(sorted(names))
+
+
 def sorted_archives(names: Iterable[str]) -> tuple[str, ...]:
     return tuple(
         sorted(
@@ -83,6 +103,20 @@ def package_directory(
     """One package folder per stage scenario; the tool keeps it up to date."""
     safe_stage = _UNSAFE_PATH_CHARACTERS.sub("_", stage_name) or "Stage"
     return cache_root / f"{safe_stage}_Scenario{int(scenario_number)}"
+
+
+def model_package_directory(
+    cache_root: Path,
+    archives: Iterable[str],
+    lighting: str,
+) -> Path:
+    """One package folder per standalone model and lighting choice."""
+    archives = sorted_archives(archives)
+    digest = hashlib.sha1(
+        json.dumps([archives, lighting], ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:10]
+    first = _UNSAFE_PATH_CHARACTERS.sub("_", archives[0]) if archives else "Model"
+    return cache_root / "Models" / f"{first}_{digest}"
 
 
 def write_archive_list(directory: Path, archives: Iterable[str]) -> Path:
