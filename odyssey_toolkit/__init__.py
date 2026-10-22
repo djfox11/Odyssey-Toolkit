@@ -2520,8 +2520,8 @@ class SMO_PT_kingdom_importer(Panel):
         stage_box = layout.box()
         stage_box.enabled = not import_running
         stage_box.label(text="Stage", icon="WORLD")
-        stage_box.operator(
-            "smo.select_kingdom",
+        stage_box.menu(
+            STAGE_MENU,
             text=_enum_item_label(
                 _KINGDOM_ENUM_ITEMS,
                 str(settings.kingdom),
@@ -2776,6 +2776,7 @@ from .bfres_camera_import import (
     register_bfres_camera_properties,
     unregister_bfres_camera_properties,
 )
+from .stage_picker import CLASSES as STAGE_PICKER_CLASSES, STAGE_MENU
 from .game_shader_apply import (
     CLASSES as GAME_SHADER_CLASSES,
     draw_game_shader_box,
@@ -2820,6 +2821,7 @@ CLASSES = (
     SMO_PT_bfres_animations,
     SMO_PT_bfres_camera_animations,
     *GAME_SHADER_CLASSES,
+    *STAGE_PICKER_CLASSES,
 )
 
 

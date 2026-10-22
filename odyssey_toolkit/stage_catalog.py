@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterable
 
 
 @dataclass(slots=True, frozen=True)
@@ -240,6 +241,46 @@ def home_stage_for(stage_name: str) -> str | None:
             return stages[0][0]
 
     return None
+
+
+UNLISTED_GROUPS = ("Unlisted Stages", "Unlisted Demos", "Unlisted Zones")
+MAIN_STAGE_LABEL = "Main Stage"
+
+
+@dataclass(slots=True, frozen=True)
+class PickerSection:
+    group_name: str
+    stages: tuple[tuple[str, str], ...]
+
+    @property
+    def unlisted(self) -> bool:
+        return self.group_name in UNLISTED_GROUPS
+
+
+def picker_sections(
+    entries: Iterable[tuple[str, str, str]],
+) -> tuple[PickerSection, ...]:
+    """Stages for the stage picker, grouped in catalogue order: each
+    (stage name, display name, group name) becomes (stage name, label), the
+    label without its kingdom, and a kingdom's own stage reads "Main
+    Stage". Named kingdoms come first, then the unlisted groups."""
+    groups: dict[str, list[tuple[str, str]]] = {}
+
+    for stage_name, display_name, group_name in entries:
+        label = (
+            MAIN_STAGE_LABEL
+            if display_name == group_name and group_name not in UNLISTED_GROUPS
+            else display_name
+        )
+        groups.setdefault(group_name, []).append((stage_name, label))
+
+    sections = [
+        PickerSection(group_name, tuple(stages))
+        for group_name, stages in groups.items()
+    ]
+    return tuple(
+        sorted(sections, key=lambda section: section.unlisted)
+    )
 
 
 def _unlisted_group(stage_name: str) -> str:

@@ -1079,16 +1079,6 @@ def _preset_items(self: Any, context: bpy.types.Context) -> list[Any]:
     return preset_enum_items(context.scene.smo_settings, context)
 
 
-class SMO_OT_select_game_shader_stage(_SearchSetting, Operator):
-    bl_idname = "smo.select_game_shader_stage"
-    bl_label = "Search Lighting Stages"
-    bl_description = "Search for the stage whose lighting to use"
-    bl_property = "selection"
-    setting = "game_shader_lighting_stage"
-
-    selection: EnumProperty(name="Stage", items=_stage_items)
-
-
 class SMO_OT_select_game_shader_scenario(_SearchSetting, Operator):
     bl_idname = "smo.select_game_shader_scenario"
     bl_label = "Search Lighting Scenarios"
@@ -1141,8 +1131,10 @@ def draw_model_game_shader_box(
     source = str(settings.game_shader_lighting_source)
 
     if source == SOURCE_STAGE:
-        box.operator(
-            "smo.select_game_shader_stage",
+        from .stage_picker import LIGHTING_STAGE_MENU
+
+        box.menu(
+            LIGHTING_STAGE_MENU,
             text=_item_label(
                 _stage_items(None, context),
                 str(settings.game_shader_lighting_stage),
@@ -1261,7 +1253,6 @@ CLASSES = (
     SMO_OT_cancel_game_shaders,
     SMO_OT_check_game_shader_tool,
     SMO_OT_open_game_shader_cache,
-    SMO_OT_select_game_shader_stage,
     SMO_OT_select_game_shader_scenario,
     SMO_OT_select_game_shader_preset,
 )
