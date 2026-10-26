@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 import traceback
 from typing import Any
@@ -1118,6 +1119,209 @@ def _material_parameter_values(
     return values
 
 
+# nn::g3d shader parameter types whose values are a texture SRT
+# (mode, scale, rotation, translation) or a 2D SRT.
+_SRT_2D_TYPE = 28
+_TEX_SRT_TYPE = 30
+_TEX_SRT_EX_TYPE = 31
+
+# Where each 2x3 matrix element goes in a TexSrtEx parameter's 3x4 matrix
+# (rows m0 m2 m4 0, m1 m3 m5 0, ...).
+_TEX_SRT_EX_SLOTS = (0, 4, 1, 5, 2, 6)
+
+
+def _game_shader_node(
+    material: bpy.types.Material,
+) -> bpy.types.ShaderNodeGroup | None:
+    """The node running a game-shader material's program, whose inputs
+    hold the material's shader parameters, or None for Toolkit materials."""
+    if material.node_tree is None:
+        return None
+
+    from .game_shaders.graph import GROUP_NODE
+
+    nodes = material.node_tree.nodes
+    node = nodes.get(GROUP_NODE)
+    if node is not None:
+        return node
+
+    # Game shaders applied before the node was named.
+    return next(
+        (
+            node
+            for node in nodes
+            if node.bl_idname == "ShaderNodeGroup"
+            and "Light Buffer" in node.outputs
+        ),
+        None,
+    )
+
+
+def _srt_2d_matrix(
+    values: tuple[float, ...],
+) -> tuple[float, float, float, float, float, float] | None:
+    if len(values) < 5:
+        return None
+
+    scale_x, scale_y, rotation, translate_x, translate_y = (
+        float(value) for value in values[:5]
+    )
+    cosine = math.cos(rotation)
+    sine = math.sin(rotation)
+    return (
+        scale_x * cosine,
+        scale_x * sine,
+        -scale_y * sine,
+        scale_y * cosine,
+        translate_x,
+        translate_y,
+    )
+
+
+def _game_shader_parameter_curves(
+    material: bpy.types.Material,
+    node: bpy.types.ShaderNodeGroup,
+    parameter: MaterialParameterAnimation,
+    frame_count: int,
+) -> tuple[
+    tuple[str, int, tuple[tuple[int, float], ...], str, str],
+    ...,
+]:
+    """Curves on a game-shader material's group inputs. A matrix parameter's
+    inputs are its elements (tex_mtx0[0] to tex_mtx0[5], as the game's
+    shader reads them); a vector's are its colour or vector input and, when
+    the program reads it, its W. Parameters the program never reads have no
+    input and are skipped, as the game ignores them too."""
+    from .static_model_import import _tex_srt_affine_matrix
+
+    name = parameter.name
+    type_id, base_values = _material_parameter_metadata(material, name)
+    matrix_type = type_id in {
+        _SRT_2D_TYPE,
+        _TEX_SRT_TYPE,
+        _TEX_SRT_EX_TYPE,
+    }
+
+    if type_id is None and name.startswith("tex_mtx"):
+        # No record of the SRT the animation starts from (its matrix can't
+        # be turned back into one): keying it would lose the material's
+        # own tiling, so leave it as it is.
+        return ()
+
+    if not matrix_type:
+        if type_id is not None and 0 <= type_id <= 11:
+            return ()  # integer parameters: not animated on game shaders
+
+        socket = node.inputs.get(name)
+        w_socket = node.inputs.get(f"{name} W")
+        if socket is None and w_socket is None:
+            return ()
+
+        if not base_values:
+            if socket is not None and socket.type == "VALUE":
+                base_values = [float(socket.default_value)]
+            else:
+                defaults = (
+                    list(socket.default_value)[:3]
+                    if socket is not None
+                    else [0.0, 0.0, 0.0]
+                )
+                w_default = (
+                    float(w_socket.default_value)
+                    if w_socket is not None
+                    else 0.0
+                )
+                base_values = [*defaults, w_default]
+
+    frames = tuple(range(frame_count + 1))
+    values_by_frame = tuple(
+        _material_parameter_values(
+            parameter,
+            type_id,
+            base_values,
+            float(frame),
+        )
+        for frame in frames
+    )
+    curves = []
+
+    def add(
+        socket: Any,
+        index: int,
+        samples: tuple[float, ...],
+    ) -> None:
+        curves.append(
+            (
+                socket.path_from_id("default_value"),
+                index,
+                tuple(zip(frames, samples)),
+                name,
+                "LINEAR",
+            )
+        )
+
+    if matrix_type:
+        if type_id == _SRT_2D_TYPE:
+            matrices = tuple(
+                _srt_2d_matrix(tuple(values)) for values in values_by_frame
+            )
+        else:
+            matrices = tuple(
+                _tex_srt_affine_matrix(tuple(values))
+                for values in values_by_frame
+            )
+        if any(matrix is None for matrix in matrices):
+            return ()
+
+        slots = (
+            _TEX_SRT_EX_SLOTS
+            if type_id == _TEX_SRT_EX_TYPE
+            or node.inputs.get(f"{name}[6]") is not None
+            else tuple(range(6))
+        )
+        for element, slot in enumerate(slots):
+            socket = node.inputs.get(f"{name}[{slot}]")
+            if socket is not None:
+                add(
+                    socket,
+                    0,
+                    tuple(float(matrix[element]) for matrix in matrices),
+                )
+        return tuple(curves)
+
+    def component(values: list[float | int], index: int) -> float:
+        return float(values[index]) if index < len(values) else 0.0
+
+    if socket is not None:
+        if socket.type == "VALUE":
+            add(
+                socket,
+                0,
+                tuple(component(values, 0) for values in values_by_frame),
+            )
+        else:
+            count = min(
+                3, max((len(values) for values in values_by_frame), default=0)
+            )
+            for index in range(count):
+                add(
+                    socket,
+                    index,
+                    tuple(
+                        component(values, index) for values in values_by_frame
+                    ),
+                )
+
+    if w_socket is not None and any(len(values) > 3 for values in values_by_frame):
+        add(
+            w_socket,
+            0,
+            tuple(component(values, 3) for values in values_by_frame),
+        )
+
+    return tuple(curves)
+
+
 def _node_parameter_curves(
     material: bpy.types.Material,
     parameter: MaterialParameterAnimation,
@@ -1129,6 +1333,15 @@ def _node_parameter_curves(
     node_tree = material.node_tree
     if node_tree is None:
         return ()
+
+    game_shader = _game_shader_node(material)
+    if game_shader is not None:
+        return _game_shader_parameter_curves(
+            material,
+            game_shader,
+            parameter,
+            frame_count,
+        )
 
     type_id, base_values = _material_parameter_metadata(
         material, parameter.name
@@ -1435,6 +1648,252 @@ def _apply_material_animations(
         len(bound_parameters),
         len(skipped_parameters),
     )
+
+
+# Marks the looping material actions a stage plays by itself.
+_STAGE_MATERIAL_ACTION_PROPERTY = "smo_stage_material_animation"
+_STAGE_ANIMATION_SUFFIXES = ("fts", "fcl", "ftp")
+
+
+def _plays_by_default(animation_name: str, archive: str) -> bool:
+    """Whether a model's material animation is the one the game plays on it
+    without being told: the one named after its archive (with its kind's
+    suffix, e.g. PeachWorldHomeWater000_fts)."""
+    if animation_name == archive:
+        return True
+
+    stem, _, suffix = animation_name.rpartition("_")
+    return stem == archive and suffix in _STAGE_ANIMATION_SUFFIXES
+
+
+def _stage_materials_by_archive(
+    objects: list[bpy.types.Object],
+) -> dict[str, dict[str, list[bpy.types.Material]]]:
+    """archive -> game material name -> the Blender materials showing it."""
+    by_archive: dict[str, dict[str, list[bpy.types.Material]]] = {}
+
+    for obj in objects:
+        if obj.type != "MESH":
+            continue
+        archive = str(obj.data.get("smo_source_archive") or "").strip()
+        if not archive:
+            continue
+        mesh_source = str(
+            obj.data.get("smo_source_material_name") or ""
+        ).strip()
+
+        for slot in obj.material_slots:
+            material = slot.material
+            if material is None or material.node_tree is None:
+                continue
+            source = str(
+                material.get("smo_source_material_name") or mesh_source
+            ).strip()
+            if not source:
+                continue
+            materials = by_archive.setdefault(archive, {}).setdefault(
+                source, []
+            )
+            if material not in materials:
+                materials.append(material)
+
+    return by_archive
+
+
+def _archive_material_animations(
+    romfs_root: Path,
+    archive: str,
+) -> tuple[MaterialAnimation, ...]:
+    from .world_list import read_szs
+
+    path = romfs_root / "ObjectData" / f"{archive}.szs"
+    if not path.is_file():
+        return ()
+
+    entry = read_szs(path).get_file(f"{archive}.bfres")
+    if entry is None:
+        return ()
+
+    return read_material_animations(bytes(entry.data))
+
+
+def _clear_stage_material_action(node_tree: bpy.types.NodeTree) -> None:
+    animation_data = node_tree.animation_data
+    if animation_data is None or animation_data.action is None:
+        return
+
+    action = animation_data.action
+    if not action.get(_STAGE_MATERIAL_ACTION_PROPERTY):
+        return
+
+    animation_data.action = None
+    if action.users == 0:
+        bpy.data.actions.remove(action)
+
+
+def play_stage_material_animations(
+    objects: list[bpy.types.Object],
+    romfs_root: Path,
+) -> tuple[int, int, list[str]]:
+    """Plays each stage model's own material animations on its materials, as
+    the game does for map parts: scrolling water and lava, pulsing colours.
+    They loop over the whole timeline. Every placement of a model animates
+    alike in the game, so the shared materials are animated directly. Works
+    on the Toolkit's materials and on game shaders. Returns the archives and
+    materials animated, and notes about archives that could not be read."""
+    by_archive = _stage_materials_by_archive(objects)
+    notes: list[str] = []
+    curve_data: dict[
+        bpy.types.Material,
+        dict[tuple[str, int], tuple[
+            tuple[tuple[int, float], ...],
+            str,
+            str,
+        ]],
+    ] = {}
+    looping: dict[bpy.types.Material, bool] = {}
+    animated_archives = set()
+
+    for archive, materials_by_source in sorted(by_archive.items()):
+        try:
+            animations = _archive_material_animations(romfs_root, archive)
+        except (BFRESAnimationError, RuntimeError, ValueError) as exc:
+            notes.append(f"{archive}: material animations unreadable ({exc})")
+            continue
+
+        for animation in animations:
+            if not _plays_by_default(animation.name, archive):
+                continue
+
+            for target in animation.targets:
+                for material in materials_by_source.get(target.name, ()):
+                    material_curves = curve_data.setdefault(material, {})
+                    looping[material] = (
+                        looping.get(material, False) or animation.looping
+                    )
+
+                    for parameter in target.parameters:
+                        for (
+                            path,
+                            index,
+                            values,
+                            group_name,
+                            interpolation,
+                        ) in _node_parameter_curves(
+                            material,
+                            parameter,
+                            animation.frame_count,
+                        ):
+                            material_curves[(path, index)] = (
+                                values,
+                                group_name,
+                                interpolation,
+                            )
+                            animated_archives.add(archive)
+
+    animated_materials = 0
+
+    for material, material_curves in curve_data.items():
+        node_tree = material.node_tree
+        _clear_stage_material_action(node_tree)
+        if not material_curves:
+            continue
+
+        action, fcurves, groups = _new_node_tree_action_channels(
+            node_tree,
+            f"{material.name} [Stage Animation]",
+        )
+        action.use_fake_user = False
+        action[_STAGE_MATERIAL_ACTION_PROPERTY] = True
+        groups_by_name = {}
+
+        for (path, index), (
+            values,
+            group_name,
+            interpolation,
+        ) in material_curves.items():
+            group = groups_by_name.get(group_name)
+            if group is None:
+                group = groups.new(name=group_name)
+                groups_by_name[group_name] = group
+            _write_material_curve(
+                fcurves,
+                group,
+                path,
+                index,
+                values,
+                interpolation,
+            )
+
+        if looping.get(material, False):
+            for curve in fcurves:
+                curve.modifiers.new("CYCLES")
+
+        animated_materials += 1
+
+    return len(animated_archives), animated_materials, notes
+
+
+def rebind_material_animations(
+    objects: list[bpy.types.Object],
+) -> int:
+    """After a model's materials are replaced (game shaders), puts the
+    material part of the BFRES animation already on its armature onto the
+    new materials. Returns the number of armatures rebound."""
+    armatures = []
+
+    for obj in objects:
+        armature = obj.find_armature() or (
+            obj.parent if obj.parent and obj.parent.type == "ARMATURE" else None
+        )
+        if armature is not None and armature not in armatures:
+            armatures.append(armature)
+
+    rebound = 0
+
+    for armature in armatures:
+        animation_data = armature.animation_data
+        action = animation_data.action if animation_data else None
+        if action is None or not action.get("smo_has_material_animation"):
+            continue
+
+        for source in _animation_sources(armature):
+            if (
+                source.bfres_name != action.get("smo_source_bfres")
+                or str(source.archive_path)
+                != action.get("smo_source_archive")
+            ):
+                continue
+            clip = next(
+                (
+                    clip
+                    for clip in source.animations
+                    if clip.name == action.get("smo_source_animation")
+                ),
+                None,
+            )
+            if clip is not None and clip.materials:
+                material_actions, *_ = _apply_material_animations(
+                    armature, source, clip
+                )
+                action["smo_material_action_count"] = len(material_actions)
+                rebound += 1
+            break
+
+        # The replaced materials' actions are kept by fake users: drop them.
+        for material_action in list(bpy.data.actions):
+            if (
+                not material_action.get("smo_bfres_material_animation_import")
+                or material_action.get("smo_target_armature") != armature.name
+            ):
+                continue
+            target = bpy.data.materials.get(
+                str(material_action.get("smo_target_material") or "")
+            )
+            if target is None or target.users == 0:
+                bpy.data.actions.remove(material_action)
+
+    return rebound
 
 
 def import_bfres_animation(

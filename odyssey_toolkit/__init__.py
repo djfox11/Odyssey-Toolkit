@@ -1052,6 +1052,16 @@ class SMOProperties(PropertyGroup):
         default=False,
     )
 
+    play_material_animations: BoolProperty(
+        name="Material animations",
+        description=(
+            "Play each model's own material animations, as the game does: "
+            "scrolling water and lava, pulsing colours. They loop over the "
+            "whole timeline"
+        ),
+        default=True,
+    )
+
     apply_game_shaders: BoolProperty(
         name="Game shaders",
         description=(
@@ -2580,6 +2590,7 @@ class SMO_PT_kingdom_importer(Panel):
         lighting_row = stage_box.row(align=True)
         lighting_row.prop(settings, "import_stage_lighting")
         lighting_row.prop(settings, "apply_game_shaders")
+        stage_box.prop(settings, "play_material_animations")
         if settings.scenario_error:
             scenario_error_row = stage_box.row()
             scenario_error_row.alert = True

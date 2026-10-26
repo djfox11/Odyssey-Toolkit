@@ -83,6 +83,16 @@ class AnimationCurveTests(unittest.TestCase):
         self.assertEqual(integer.evaluate(0.5), 12.0)
         self.assertEqual(boolean.evaluate(0.5), 0.0)
 
+    def test_two_keys_on_one_frame_jump(self) -> None:
+        animation = curve(
+            bfres_animation._CURVE_LINEAR,
+            (0.0, 10.0, 10.0, 20.0),
+            ((0.0, 0.0), (10.0, 0.0), (50.0, 0.0), (60.0, 0.0)),
+        )
+        self.assertAlmostEqual(animation.evaluate(5.0), 5.0)
+        self.assertEqual(animation.evaluate(10.0), 50.0)
+        self.assertAlmostEqual(animation.evaluate(15.0), 55.0)
+
     def test_cubic_curve_uses_authored_tangents(self) -> None:
         animation = curve(
             bfres_animation._CURVE_CUBIC,

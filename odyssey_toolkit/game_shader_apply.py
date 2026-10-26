@@ -427,6 +427,45 @@ def _apply(
     return count
 
 
+def play_stage_animations(
+    context: bpy.types.Context,
+    objects: list[bpy.types.Object],
+    report: Any,
+) -> None:
+    """Starts a stage's own material animations on its current materials,
+    when Material animations is on."""
+    settings = context.scene.smo_settings
+
+    if not bool(getattr(settings, "play_material_animations", True)):
+        return
+
+    from . import get_addon_preferences, resolve_romfs_root
+    from .bfres_animation_import import play_stage_material_animations
+
+    try:
+        romfs_root = resolve_romfs_root(
+            str(settings.romfs_path).strip()
+            or str(getattr(get_addon_preferences(context), "romfs_path", ""))
+        )
+        archives, materials, notes = play_stage_material_animations(
+            objects,
+            romfs_root,
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        report(f"material animations could not be started: {exc}")
+        return
+
+    for note in notes:
+        report(note)
+
+    if materials:
+        report(
+            f"playing material animations on {materials} materials of "
+            f"{archives} models"
+        )
+
+
 def apply_package(
     context: bpy.types.Context,
     root: Any,
@@ -454,6 +493,7 @@ def apply_package(
         sky_list,
         fit_camera=True,
     )
+    play_stage_animations(context, objects, report)
 
     if not root.get("smo_custom_normals_enabled", True):
         report(
@@ -474,7 +514,9 @@ def apply_model_package(
     """Game shaders on standalone imports. Their sky shrinks to fit the
     camera's far clip (follow_active_camera) rather than raising it: it only
     has to sit behind a model."""
-    return _apply(
+    from .bfres_animation_import import rebind_material_animations
+
+    count = _apply(
         context,
         objects,
         package_path,
@@ -482,6 +524,11 @@ def apply_model_package(
         objects[0].users_collection[0],
         objects,
     )
+
+    if rebind_material_animations(objects):
+        report("moved the model's material animation onto its game shaders")
+
+    return count
 
 
 class SMO_OT_apply_game_shaders(Operator):

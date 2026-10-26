@@ -6083,6 +6083,14 @@ class SMO_OT_import_static_models(Operator):
             ),
         )
 
+        from .game_shader_apply import play_stage_animations, stage_mesh_objects
+
+        play_stage_animations(
+            context,
+            stage_mesh_objects(self._root),
+            lambda message: print(f"[Odyssey Toolkit] {message}"),
+        )
+
         if bool(getattr(context.scene.smo_settings, "apply_game_shaders", False)):
             from .game_shader_apply import start_after_import
 
