@@ -1,5 +1,5 @@
-"""Stage pickers: menus with each named kingdom as a headed section of short
-stage names, the unlisted stages, demos and zones in submenus below, and
+"""Stage pickers: menus with each named kingdom as a submenu of short stage
+names, the unlisted stages, demos and zones as submenus below them, and
 type-to-search (Blender's menu search covers the submenus too).
 
 One set of menus per setting they choose: the Stage Importer's stage and
@@ -14,8 +14,16 @@ import bpy
 from bpy.props import StringProperty
 from bpy.types import Menu, Operator
 
-from .stage_catalog import UNLISTED_GROUPS, PickerSection, picker_sections
+from .stage_catalog import (
+    NAMED_STAGE_GROUPS,
+    UNLISTED_GROUPS,
+    PickerSection,
+    picker_sections,
+)
 
+
+# Catalogue groups that aren't kingdoms: listed below them with the unlisted.
+OTHER_GROUPS = ("Duplicates",)
 
 # The scene settings a picker can set.
 TARGET_SETTINGS = ("kingdom", "game_shader_lighting_stage")
@@ -96,19 +104,24 @@ def _group_drawer(group_name: str, target: str) -> Any:
 
 
 def _make_menus(name: str, target: str) -> tuple[type, ...]:
-    """The picker menu for one setting, and its unlisted submenus."""
-    submenus = {}
-
-    for index, group_name in enumerate(UNLISTED_GROUPS):
-        submenus[group_name] = type(
-            f"{name}_unlisted_{index}",
+    """The picker menu for one setting, and a submenu per kingdom and per
+    unlisted group."""
+    groups = (
+        *(group_name for group_name, _ in NAMED_STAGE_GROUPS),
+        *UNLISTED_GROUPS,
+    )
+    submenus = {
+        group_name: type(
+            f"{name}_group_{index}",
             (Menu,),
             {
-                "bl_idname": f"{name}_unlisted_{index}",
+                "bl_idname": f"{name}_group_{index}",
                 "bl_label": group_name,
                 "draw": _group_drawer(group_name, target),
             },
         )
+        for index, group_name in enumerate(groups)
+    }
 
     def draw(self: Menu, context: bpy.types.Context) -> None:
         layout = self.layout
@@ -118,20 +131,34 @@ def _make_menus(name: str, target: str) -> tuple[type, ...]:
             layout.label(text="Choose the ROMFS folder first.", icon="INFO")
             return
 
-        named = [section for section in sections if not section.unlisted]
-        unlisted = [section for section in sections if section.unlisted]
+        named = [
+            section
+            for section in sections
+            if not section.unlisted and section.group_name not in OTHER_GROUPS
+        ]
+        unlisted = [
+            section
+            for section in sections
+            if section.unlisted or section.group_name in OTHER_GROUPS
+        ]
 
-        for index, section in enumerate(named):
-            if index:
-                layout.separator()
+        for section in named:
+            submenu = submenus.get(section.group_name)
 
-            layout.label(text=section.group_name)
-            _draw_stages(layout, section.stages, target)
+            if submenu is None:  # not in the catalogue: listed in place
+                layout.label(text=section.group_name)
+                _draw_stages(layout, section.stages, target)
+                continue
+
+            layout.menu(submenu.bl_idname, text=section.group_name)
 
         if unlisted:
             layout.separator()
 
-        for section in unlisted:
+        for section in sorted(
+            unlisted,
+            key=lambda section: section.group_name not in OTHER_GROUPS,
+        ):
             layout.menu(
                 submenus[section.group_name].bl_idname,
                 text=f"{section.group_name} ({len(section.stages)})",
