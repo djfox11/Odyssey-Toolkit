@@ -750,6 +750,15 @@ class SMOAddonPreferences(AddonPreferences):
         default="",
     )
 
+    original_preset_names: BoolProperty(
+        name="Original preset names",
+        description=(
+            "List graphics presets by the game's own Japanese names instead "
+            "of English ones. Either way, a preset's tooltip shows both"
+        ),
+        default=False,
+    )
+
     def _draw_texture_cache(self, layout: Any) -> None:
         from .texture_cache import texture_cache_status
 
@@ -2788,6 +2797,7 @@ from .bfres_camera_import import (
     unregister_bfres_camera_properties,
 )
 from .stage_picker import CLASSES as STAGE_PICKER_CLASSES, STAGE_MENU
+from .graphics_preset_picker import CLASSES as PRESET_PICKER_CLASSES
 from .game_shader_apply import (
     CLASSES as GAME_SHADER_CLASSES,
     draw_game_shader_box,
@@ -2833,6 +2843,7 @@ CLASSES = (
     SMO_PT_bfres_camera_animations,
     *GAME_SHADER_CLASSES,
     *STAGE_PICKER_CLASSES,
+    *PRESET_PICKER_CLASSES,
 )
 
 

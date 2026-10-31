@@ -1136,16 +1136,6 @@ class SMO_OT_select_game_shader_scenario(_SearchSetting, Operator):
     selection: EnumProperty(name="Scenario", items=_scenario_items)
 
 
-class SMO_OT_select_game_shader_preset(_SearchSetting, Operator):
-    bl_idname = "smo.select_game_shader_preset"
-    bl_label = "Search Graphics Presets"
-    bl_description = "Search for the graphics preset to light with"
-    bl_property = "selection"
-    setting = "game_shader_lighting_preset"
-
-    selection: EnumProperty(name="Preset", items=_preset_items)
-
-
 def _item_label(items: list[Any], identifier: str, fallback: str) -> str:
     return next(
         (item[1] for item in items if item[0] == identifier and item[0] != "__NONE__"),
@@ -1199,8 +1189,10 @@ def draw_model_game_shader_box(
             icon="VIEWZOOM",
         )
     elif source == SOURCE_PRESET:
-        box.operator(
-            "smo.select_game_shader_preset",
+        from .graphics_preset_picker import PRESET_MENU
+
+        box.menu(
+            PRESET_MENU,
             text=_item_label(
                 _preset_items(None, context),
                 str(settings.game_shader_lighting_preset),
@@ -1250,6 +1242,7 @@ def draw_game_shader_preferences(preferences: Any, layout: Any) -> None:
         icon="INFO",
     )
     box.prop(preferences, "game_shader_tool_path")
+    box.prop(preferences, "original_preset_names")
     tool = game_shader_tool_path()
 
     if tool is None:
@@ -1301,7 +1294,6 @@ CLASSES = (
     SMO_OT_check_game_shader_tool,
     SMO_OT_open_game_shader_cache,
     SMO_OT_select_game_shader_scenario,
-    SMO_OT_select_game_shader_preset,
 )
 
 

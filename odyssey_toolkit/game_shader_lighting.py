@@ -56,8 +56,8 @@ _NO_ITEM: EnumItem = (
 )
 _SCENARIO_ITEMS: list[EnumItem] = [_NO_ITEM]
 _PRESET_ITEMS: list[EnumItem] = [_NO_ITEM]
-_SCENARIO_KEY: tuple[str, str] | None = None
-_PRESET_KEY: str | None = None
+_SCENARIO_KEY: tuple[str, str, bool] | None = None
+_PRESET_KEY: tuple[str, bool] | None = None
 
 
 def _romfs_root(settings: Any) -> Path | None:
@@ -110,9 +110,13 @@ def scenario_enum_items(
     """The chosen stage's scenarios, each named with its preset."""
     global _SCENARIO_KEY
 
+    from .graphics_preset_names import preset_entry
+    from .graphics_preset_picker import original_preset_names
+
     romfs_root = _romfs_root(self)
     stage_name = str(self.game_shader_lighting_stage)
-    key = (str(romfs_root), stage_name)
+    original = original_preset_names(context)
+    key = (str(romfs_root), stage_name, original)
 
     if key == _SCENARIO_KEY:
         return _SCENARIO_ITEMS
@@ -144,9 +148,10 @@ def scenario_enum_items(
             if tags:
                 label += f" — {', '.join(tags)}"
 
-            label += f" ({preset or 'neutral'})"
+            shown = preset_entry(preset).label(original) if preset else "neutral"
+            label += f" · {shown}"
             description = (
-                f"{lighting_stage} graphics preset {preset}"
+                f"{lighting_stage} graphics preset {preset_entry(preset).description}"
                 if preset
                 else "No graphics area: neutral lighting"
             )
@@ -170,12 +175,16 @@ def preset_enum_items(
     self: Any,
     context: bpy.types.Context | None,
 ) -> list[EnumItem]:
-    """The game's graphics presets (their Japanese names, as in the
-    studio)."""
+    """The game's graphics presets, by their English names (or the game's
+    Japanese ones when the preference asks for them)."""
     global _PRESET_KEY
 
+    from .graphics_preset_names import preset_entry
+    from .graphics_preset_picker import original_preset_names
+
     romfs_root = _romfs_root(self)
-    key = str(romfs_root)
+    original = original_preset_names(context)
+    key = (str(romfs_root), original)
 
     if key == _PRESET_KEY:
         return _PRESET_ITEMS
@@ -195,7 +204,10 @@ def preset_enum_items(
             )
 
             for index, name in enumerate(names, start=1):
-                _PRESET_ITEMS.append((name, name, name, 0, index))
+                entry = preset_entry(name)
+                _PRESET_ITEMS.append(
+                    (name, entry.full_label(original), entry.description, 0, index)
+                )
         except Exception:
             print("[Odyssey Toolkit] Could not list the graphics presets:")
             traceback.print_exc()
@@ -216,7 +228,9 @@ def standalone_lighting(settings: Any) -> tuple[str, str]:
         preset = str(settings.game_shader_lighting_preset)
 
         if preset and preset != "__NONE__":
-            return preset_spec(preset), f"preset {preset}"
+            from .graphics_preset_picker import preset_label
+
+            return preset_spec(preset), f"preset {preset_label(preset)}"
 
     if source == SOURCE_STAGE:
         romfs_root = _romfs_root(settings)
