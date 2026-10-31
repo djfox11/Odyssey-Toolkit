@@ -240,14 +240,16 @@ def _fit_camera_to_sky(
 def set_game_shader_shadows(
     scene: bpy.types.Scene,
     enabled: bool,
+    strength: float | None = None,
 ) -> list[str]:
-    """Turns game-shader sun shadows on or off. While on, the Toolkit's own
+    """Turns game-shader sun shadows on or off, at strength (1 as dark as
+    EEVEE measures them, less to lift them). While on, the Toolkit's own
     stage lights cast no shadows (they don't light game-shader materials,
     and their shadow maps would crowd EEVEE's shadow pool), and the pool and
     resolution scale are set to fit a stage. Returns what changed."""
     from .game_shaders import package
 
-    package.set_sun_shadows(scene, enabled)
+    package.set_sun_shadows(scene, enabled, strength)
     changes: list[str] = []
     paused = 0
     # Materials built without shadows (applied while off) have no lamp:
@@ -411,7 +413,11 @@ def _apply(
 
     package.follow_active_camera(context.scene, force=True)
 
-    for change in set_game_shader_shadows(context.scene, shadows):
+    for change in set_game_shader_shadows(
+        context.scene,
+        shadows,
+        float(context.scene.smo_settings.game_shader_shadow_strength),
+    ):
         report(change)
 
     context.scene[SKY_SCENE_PROPERTY] = True
@@ -1065,6 +1071,7 @@ def draw_game_shader_box(layout: Any, context: bpy.types.Context) -> None:
 
     settings = context.scene.smo_settings
     box.prop(settings, "game_shader_shadows")
+    _draw_shadow_strength(box, settings)
 
     if (
         settings.game_shader_shadows
@@ -1136,6 +1143,12 @@ class SMO_OT_select_game_shader_scenario(_SearchSetting, Operator):
     selection: EnumProperty(name="Scenario", items=_scenario_items)
 
 
+def _draw_shadow_strength(layout: Any, settings: Any) -> None:
+    row = layout.row()
+    row.active = bool(settings.game_shader_shadows)
+    row.prop(settings, "game_shader_shadow_strength", slider=True)
+
+
 def _item_label(items: list[Any], identifier: str, fallback: str) -> str:
     return next(
         (item[1] for item in items if item[0] == identifier and item[0] != "__NONE__"),
@@ -1204,6 +1217,7 @@ def draw_model_game_shader_box(
     row = box.row(align=True)
     row.prop(settings, "game_shader_shadows")
     row.prop(settings, "apply_game_shaders_standalone")
+    _draw_shadow_strength(box, settings)
     models = model_mesh_objects(context)
 
     if not models:

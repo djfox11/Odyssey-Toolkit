@@ -12,6 +12,7 @@ from bpy.app.handlers import persistent
 from bpy.props import (
     BoolProperty,
     EnumProperty,
+    FloatProperty,
     PointerProperty,
     StringProperty,
 )
@@ -977,7 +978,11 @@ def on_game_shader_shadows_changed(
 ) -> None:
     from .game_shader_apply import set_game_shader_shadows
 
-    set_game_shader_shadows(context.scene, bool(self.game_shader_shadows))
+    set_game_shader_shadows(
+        context.scene,
+        bool(self.game_shader_shadows),
+        float(self.game_shader_shadow_strength),
+    )
 
 
 class SMOProperties(PropertyGroup):
@@ -1089,6 +1094,21 @@ class SMOProperties(PropertyGroup):
             "about twice as fast; reapply to add shadows later"
         ),
         default=True,
+        update=on_game_shader_shadows_changed,
+    )
+
+    game_shader_shadow_strength: FloatProperty(
+        name="Shadow strength",
+        description=(
+            "How dark game-shader sun shadows get: 1 is as dark as EEVEE "
+            "measures them, lower lifts them toward lit. The game's own "
+            "shadows are softer under some lighting. Changing it needs no "
+            "reapply or shader recompile"
+        ),
+        min=0.0,
+        max=1.0,
+        default=1.0,
+        subtype="FACTOR",
         update=on_game_shader_shadows_changed,
     )
 

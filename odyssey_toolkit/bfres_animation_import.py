@@ -1157,6 +1157,58 @@ def _game_shader_node(
     )
 
 
+def _tex_srt_matrix(
+    values: tuple[float | int, ...],
+) -> tuple[float, float, float, float, float, float] | None:
+    """A TexSrt (mode, scale, rotation, translation) as nn::g3d hands it to
+    the shader: the six cMat elements a game-shader material's tex_mtx
+    inputs hold, in the game's own UV space. (_tex_srt_affine_matrix is the
+    same SRT for the Toolkit's mapping nodes, in Blender's flipped UVs and
+    another element order.)"""
+    if len(values) < 6:
+        return None
+
+    try:
+        mode = int(values[0])
+        scale_x, scale_y, rotation, translate_x, translate_y = (
+            float(value) for value in values[1:6]
+        )
+    except (TypeError, ValueError):
+        return None
+
+    cosine = math.cos(rotation)
+    sine = math.sin(rotation)
+    x_cos, x_sin = scale_x * cosine, scale_x * sine
+    y_cos, y_sin = scale_y * cosine, scale_y * sine
+
+    if mode == 1:  # 3ds Max
+        return (
+            x_cos,
+            -y_sin,
+            x_sin,
+            y_cos,
+            -x_cos * (translate_x + 0.5) + x_sin * (translate_y - 0.5) + 0.5,
+            y_sin * (translate_x + 0.5) + y_cos * (translate_y - 0.5) + 0.5,
+        )
+    if mode == 2:  # Softimage
+        return (
+            x_cos,
+            y_sin,
+            -x_sin,
+            y_cos,
+            x_sin - x_cos * translate_x - x_sin * translate_y,
+            -y_cos - y_sin * translate_x + y_cos * translate_y + 1.0,
+        )
+    return (  # Maya
+        x_cos,
+        -y_sin,
+        x_sin,
+        y_cos,
+        -0.5 * (x_cos + x_sin - scale_x) - scale_x * translate_x,
+        -0.5 * (y_cos - y_sin + scale_y) + scale_y * translate_y + 1.0,
+    )
+
+
 def _srt_2d_matrix(
     values: tuple[float, ...],
 ) -> tuple[float, float, float, float, float, float] | None:
@@ -1192,8 +1244,6 @@ def _game_shader_parameter_curves(
     shader reads them); a vector's are its colour or vector input and, when
     the program reads it, its W. Parameters the program never reads have no
     input and are skipped, as the game ignores them too."""
-    from .static_model_import import _tex_srt_affine_matrix
-
     name = parameter.name
     type_id, base_values = _material_parameter_metadata(material, name)
     matrix_type = type_id in {
@@ -1267,8 +1317,7 @@ def _game_shader_parameter_curves(
             )
         else:
             matrices = tuple(
-                _tex_srt_affine_matrix(tuple(values))
-                for values in values_by_frame
+                _tex_srt_matrix(tuple(values)) for values in values_by_frame
             )
         if any(matrix is None for matrix in matrices):
             return ()
@@ -1276,7 +1325,6 @@ def _game_shader_parameter_curves(
         slots = (
             _TEX_SRT_EX_SLOTS
             if type_id == _TEX_SRT_EX_TYPE
-            or node.inputs.get(f"{name}[6]") is not None
             else tuple(range(6))
         )
         for element, slot in enumerate(slots):
