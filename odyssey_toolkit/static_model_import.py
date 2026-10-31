@@ -2367,6 +2367,32 @@ def _bone_display_lengths(
     return tuple(lengths)
 
 
+SCALE_HELPER_COLLECTION = "SMO Scale Compensation"
+
+
+def _collect_scale_helpers(armature_data: bpy.types.Armature) -> None:
+    """Puts the segment-scale-compensation helper bones (__SMO_SSC__*) in a
+    hidden bone collection, out of the viewport and the bone lists. Bones in
+    no collection stay visible, so the skeleton's own bones are unaffected."""
+    helpers = [
+        bone
+        for bone in armature_data.bones
+        if bone.get("smo_scale_compensation_helper") is True
+    ]
+
+    if not helpers:
+        return
+
+    collection = armature_data.collections.get(SCALE_HELPER_COLLECTION)
+
+    if collection is None:
+        collection = armature_data.collections.new(SCALE_HELPER_COLLECTION)
+        collection.is_visible = False
+
+    for bone in helpers:
+        collection.assign(bone)
+
+
 @timed("blender_armature_creation")
 def _create_armature_object(
     collection: bpy.types.Collection,
@@ -2398,6 +2424,7 @@ def _create_armature_object(
             ),
             key=lambda bone: int(bone["smo_bone_index"]),
         )
+        _collect_scale_helpers(armature_data)
         return armature_object, tuple(bone.name for bone in source_bones)
 
     view_layer = bpy.context.view_layer
@@ -2489,6 +2516,8 @@ def _create_armature_object(
                     source_bone.parent_index
                 ]
                 blender_bone["smo_scale_compensation_helper"] = helper_name
+
+        _collect_scale_helpers(armature_data)
 
         armature_data["smo_fskl_bone_count"] = len(skeleton.bones)
         armature_data["smo_fskl_smooth_matrix_count"] = int(
