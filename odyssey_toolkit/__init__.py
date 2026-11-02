@@ -952,6 +952,7 @@ class SMOAddonPreferences(AddonPreferences):
 
 
 from .game_shader_lighting import SOURCE_ITEMS as GAME_SHADER_LIGHTING_SOURCES
+from .game_shader_lighting import STAGE_SOURCE_ITEMS as STAGE_LIGHTING_SOURCES
 
 
 def game_shader_lighting_scenario_items(
@@ -1014,6 +1015,18 @@ class SMOProperties(PropertyGroup):
             "convert supported placed stage lights directly from game values"
         ),
         default=True,
+    )
+
+    stage_lighting_source: EnumProperty(
+        name="Lighting",
+        description=(
+            "The lighting an imported stage gets, for its stage lights and "
+            "its game shaders: its own, or another stage's scenario or a "
+            "graphics preset (chosen with the same pickers as standalone "
+            "models)"
+        ),
+        items=STAGE_LIGHTING_SOURCES,
+        default="OWN",
     )
 
     include_environment: BoolProperty(
@@ -2619,6 +2632,18 @@ class SMO_PT_kingdom_importer(Panel):
         lighting_row = stage_box.row(align=True)
         lighting_row.prop(settings, "import_stage_lighting")
         lighting_row.prop(settings, "apply_game_shaders")
+        choice = stage_box.column(align=True)
+        choice.active = bool(
+            settings.import_stage_lighting or settings.apply_game_shaders
+        )
+        choice.prop(settings, "stage_lighting_source")
+        from .game_shader_apply import draw_lighting_choice
+
+        draw_lighting_choice(
+            choice,
+            context,
+            str(settings.stage_lighting_source),
+        )
         stage_box.prop(settings, "play_material_animations")
         if settings.scenario_error:
             scenario_error_row = stage_box.row()

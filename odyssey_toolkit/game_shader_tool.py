@@ -99,10 +99,19 @@ def package_directory(
     cache_root: Path,
     stage_name: str,
     scenario_number: int,
+    lighting: str = "",
 ) -> Path:
-    """One package folder per stage scenario; the tool keeps it up to date."""
+    """One package folder per stage scenario, and per other lighting it was
+    imported with (lighting, the tool's --lighting value; empty for its
+    own); the tool keeps it up to date."""
     safe_stage = _UNSAFE_PATH_CHARACTERS.sub("_", stage_name) or "Stage"
-    return cache_root / f"{safe_stage}_Scenario{int(scenario_number)}"
+    name = f"{safe_stage}_Scenario{int(scenario_number)}"
+
+    if lighting:
+        digest = hashlib.sha1(lighting.encode("utf-8")).hexdigest()[:10]
+        name += f"_{digest}"
+
+    return cache_root / name
 
 
 def model_package_directory(

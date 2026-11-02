@@ -383,6 +383,32 @@ def read_stage_lighting(
     if not preset_name:
         return None
 
+    return _preset_lighting(
+        romfs_root,
+        stage_name,
+        scenario_number,
+        preset_name,
+        area,
+    )
+
+
+@timed("stage_lighting")
+def read_preset_lighting(
+    romfs_root: Path,
+    preset_name: str,
+) -> StageLighting:
+    """A graphics preset's lighting by name, for a stage lit with lighting
+    other than its own."""
+    return _preset_lighting(romfs_root, "", 0, preset_name, {})
+
+
+def _preset_lighting(
+    romfs_root: Path,
+    stage_name: str,
+    scenario_number: int,
+    preset_name: str,
+    area: Any,
+) -> StageLighting:
     preset_archive = read_szs(
         romfs_root / "SystemData" / "GraphicsPreset.szs"
     )
@@ -659,6 +685,8 @@ def apply_global_stage_lighting(
     identity = _stage_lighting_identity(scene, root)
     world_name = (
         f"SMO World - {lighting.stage_name} S{lighting.scenario_number}"
+        if lighting.stage_name
+        else f"SMO World - {lighting.preset_name}"  # read_preset_lighting
     )
     world = _world_for_stage_lighting(world_name, identity)
     _record_previous_world(scene, root, world)

@@ -5819,6 +5819,9 @@ class SMO_OT_import_static_models(Operator):
         self._root["smo_display_name"] = self._display_name
         self._root["smo_stage_name"] = self._stage_name
         self._root["smo_scenario"] = self._scenario_number
+        override = getattr(self, "_lighting_override", None)
+        self._root["smo_lighting_spec"] = override[0] if override else ""
+        self._root["smo_lighting_description"] = override[1] if override else ""
         created_meshes = tuple(
             mesh
             for meshes in self._asset_cache.values()
@@ -6313,13 +6316,25 @@ class SMO_OT_import_static_models(Operator):
                 self._scenario_number,
             )
             self._stage_lighting = None
+            from .game_shader_lighting import (
+                read_chosen_stage_lighting,
+                stage_lighting_override,
+            )
+
+            # Lit with other lighting than its own: recorded on the root, so
+            # game shaders applied later use the same.
+            self._lighting_override = stage_lighting_override(settings)
 
             if self._import_stage_lighting:
                 try:
-                    self._stage_lighting = read_stage_lighting(
-                        romfs_root,
-                        self._stage_name,
-                        self._scenario_number,
+                    self._stage_lighting = (
+                        read_chosen_stage_lighting(romfs_root, settings)
+                        if self._lighting_override is not None
+                        else read_stage_lighting(
+                            romfs_root,
+                            self._stage_name,
+                            self._scenario_number,
+                        )
                     )
                 except Exception as exc:
                     self._lighting_errors["preset"] = str(exc)

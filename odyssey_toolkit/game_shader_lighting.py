@@ -47,6 +47,20 @@ SOURCE_ITEMS: list[EnumItem] = [
     ),
 ]
 
+# A stage import's lighting: its own scenario's, or any of the choices above
+# (the same stage, scenario and preset pickers as standalone models).
+SOURCE_OWN = "OWN"
+STAGE_SOURCE_ITEMS: list[EnumItem] = [
+    (
+        SOURCE_OWN,
+        "Stage's Own",
+        "The lighting the game gives this stage and scenario",
+        0,
+        3,
+    ),
+    *SOURCE_ITEMS,
+]
+
 _NO_ITEM: EnumItem = (
     "__NONE__",
     "Nothing to choose",
@@ -222,8 +236,50 @@ def preset_enum_items(
 def standalone_lighting(settings: Any) -> tuple[str, str]:
     """The tool's --lighting value for the chosen standalone lighting, and a
     description of it for reports."""
-    source = str(settings.game_shader_lighting_source)
+    return chosen_lighting(settings, str(settings.game_shader_lighting_source))
 
+
+def stage_lighting_override(settings: Any) -> tuple[str, str] | None:
+    """The tool's --lighting value and a description for a stage import lit
+    with other lighting than its own, or None for its own."""
+    source = str(settings.stage_lighting_source)
+
+    if source == SOURCE_OWN:
+        return None
+
+    return chosen_lighting(settings, source)
+
+
+def read_chosen_stage_lighting(romfs_root: Path, settings: Any) -> Any | None:
+    """The Toolkit's stage lights for a stage import lit with other lighting
+    than its own (None for neutral, or when the choice can't be read)."""
+    from .stage_lighting import read_preset_lighting, read_stage_lighting
+
+    source = str(settings.stage_lighting_source)
+
+    if source == SOURCE_PRESET:
+        preset = str(settings.game_shader_lighting_preset)
+        return (
+            read_preset_lighting(romfs_root, preset)
+            if preset and preset != "__NONE__"
+            else None
+        )
+
+    scenario = str(settings.game_shader_lighting_scenario)
+
+    if source == SOURCE_STAGE and scenario.isdigit():
+        return read_stage_lighting(
+            romfs_root,
+            str(settings.game_shader_lighting_stage),
+            int(scenario),
+        )
+
+    return None
+
+
+def chosen_lighting(settings: Any, source: str) -> tuple[str, str]:
+    """The tool's --lighting value for a lighting source, with the stage,
+    scenario and preset chosen in the pickers, and a description of it."""
     if source == SOURCE_PRESET:
         preset = str(settings.game_shader_lighting_preset)
 

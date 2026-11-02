@@ -483,6 +483,26 @@ def apply_package(
     objects = stage_mesh_objects(root)
     sky_list = sky_list_objects(objects)
 
+    if sky_list is not None and root.get("smo_lighting_spec"):
+        # Lit with other lighting than its own: the stage's own sky domes
+        # give way to that lighting's sky, as package.apply hides the domes
+        # its sky replaces. Cloud layers and distant scenery stay.
+        domes = [
+            obj
+            for obj in sky_list[0]
+            if str(obj.data.get(MESH_ARCHIVE_PROPERTY, "")).startswith("Sky")
+        ]
+
+        for obj in domes:
+            obj.hide_viewport = obj.hide_render = True
+            obj["smo_hidden_for_sky"] = True
+
+        if domes:
+            report(
+                f"hid the stage's own sky ({len(domes)} meshes) for "
+                f"{root.get('smo_lighting_description', 'the chosen lighting')}"
+            )
+
     if sky_list is None:
         report(
             "this stage was imported by an older Odyssey Toolkit: re-import "
@@ -656,23 +676,35 @@ class SMO_OT_apply_game_shaders(Operator):
         )
         stage_name = str(root.get("smo_stage_name", ""))
         scenario = int(root.get("smo_scenario", 1))
-        lighting_stage = resolve_lighting_stage(
-            romfs_root,
-            stage_name,
-            scenario,
-        )
+        # The lighting chosen at import, when it wasn't the stage's own.
+        lighting = str(root.get("smo_lighting_spec", ""))
 
-        if lighting_stage is None:
-            self.report(
-                {"WARNING"},
-                f"{stage_name} has no graphics area for scenario {scenario}; "
-                "using neutral studio lighting",
+        if lighting:
+            print(
+                f"[Odyssey Toolkit] Game shaders for {stage_name} with "
+                f"{root.get('smo_lighting_description', lighting)}"
             )
+        else:
+            lighting_stage = resolve_lighting_stage(
+                romfs_root,
+                stage_name,
+                scenario,
+            )
+
+            if lighting_stage is None:
+                self.report(
+                    {"WARNING"},
+                    f"{stage_name} has no graphics area for scenario "
+                    f"{scenario}; using neutral studio lighting",
+                )
+
+            lighting = lighting_spec(lighting_stage, scenario)
 
         output = package_directory(
             game_shader_cache_directory(create=True),
             stage_name,
             scenario,
+            "" if not root.get("smo_lighting_spec") else lighting,
         )
         archive_list = write_archive_list(output, archives)
         command = export_command(
@@ -680,7 +712,7 @@ class SMO_OT_apply_game_shaders(Operator):
             romfs_root,
             output,
             archive_list,
-            lighting_spec(lighting_stage, scenario),
+            lighting,
         )
         self._root_name = root.name
         self._model_names = ()
@@ -1156,6 +1188,50 @@ def _item_label(items: list[Any], identifier: str, fallback: str) -> str:
     )
 
 
+def draw_lighting_choice(
+    layout: Any,
+    context: bpy.types.Context,
+    source: str,
+) -> None:
+    """The pickers for a lighting source: a stage and its scenario, or a
+    graphics preset. Standalone models and stage imports share them."""
+    settings = context.scene.smo_settings
+
+    if source == SOURCE_STAGE:
+        from .stage_picker import LIGHTING_STAGE_MENU
+
+        layout.menu(
+            LIGHTING_STAGE_MENU,
+            text=_item_label(
+                _stage_items(None, context),
+                str(settings.game_shader_lighting_stage),
+                "Choose a stage",
+            ),
+            icon="WORLD",
+        )
+        layout.operator(
+            "smo.select_game_shader_scenario",
+            text=_item_label(
+                _scenario_items(None, context),
+                str(settings.game_shader_lighting_scenario),
+                "Choose a scenario",
+            ),
+            icon="VIEWZOOM",
+        )
+    elif source == SOURCE_PRESET:
+        from .graphics_preset_picker import PRESET_MENU
+
+        layout.menu(
+            PRESET_MENU,
+            text=_item_label(
+                _preset_items(None, context),
+                str(settings.game_shader_lighting_preset),
+                "Choose a preset",
+            ),
+            icon="LIGHT_SUN",
+        )
+
+
 def draw_model_game_shader_box(
     layout: Any,
     context: bpy.types.Context,
@@ -1178,41 +1254,7 @@ def draw_model_game_shader_box(
 
     settings = context.scene.smo_settings
     box.prop(settings, "game_shader_lighting_source", text="Lighting")
-    source = str(settings.game_shader_lighting_source)
-
-    if source == SOURCE_STAGE:
-        from .stage_picker import LIGHTING_STAGE_MENU
-
-        box.menu(
-            LIGHTING_STAGE_MENU,
-            text=_item_label(
-                _stage_items(None, context),
-                str(settings.game_shader_lighting_stage),
-                "Choose a stage",
-            ),
-            icon="WORLD",
-        )
-        box.operator(
-            "smo.select_game_shader_scenario",
-            text=_item_label(
-                _scenario_items(None, context),
-                str(settings.game_shader_lighting_scenario),
-                "Choose a scenario",
-            ),
-            icon="VIEWZOOM",
-        )
-    elif source == SOURCE_PRESET:
-        from .graphics_preset_picker import PRESET_MENU
-
-        box.menu(
-            PRESET_MENU,
-            text=_item_label(
-                _preset_items(None, context),
-                str(settings.game_shader_lighting_preset),
-                "Choose a preset",
-            ),
-            icon="LIGHT_SUN",
-        )
+    draw_lighting_choice(box, context, str(settings.game_shader_lighting_source))
 
     row = box.row(align=True)
     row.prop(settings, "game_shader_shadows")
