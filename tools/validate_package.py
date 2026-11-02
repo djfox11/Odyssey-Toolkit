@@ -179,9 +179,16 @@ def validate_archive_member(name: str) -> PurePosixPath:
     return path
 
 
+GAME_SHADER_TOOL_MEMBERS = (
+    PurePosixPath("bin/smo-materials.exe"),
+    PurePosixPath("bin/THIRD_PARTY_NOTICES.md"),
+)
+
+
 def validate_archive(
     archive_path: Path,
     manifest: dict[str, object],
+    require_game_shader_tool: bool = False,
 ) -> None:
     try:
         with zipfile.ZipFile(archive_path) as archive:
@@ -211,6 +218,18 @@ def validate_archive(
         if wheel_member not in members:
             raise ValueError(f"manifest wheel is missing from archive: {raw_path}")
 
+    if require_game_shader_tool:
+        missing_tool = [
+            str(member)
+            for member in GAME_SHADER_TOOL_MEMBERS
+            if member not in members
+        ]
+        if missing_tool:
+            raise ValueError(
+                "release archive is missing the game shader tool: "
+                + ", ".join(missing_tool)
+            )
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -218,6 +237,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument(
+        "--require-game-shader-tool",
+        action="store_true",
+        help="Fail unless bin/ holds smo-materials.exe and its notices",
+    )
     return parser.parse_args()
 
 
@@ -226,7 +250,7 @@ def main() -> int:
     manifest = load_manifest(args.source / MANIFEST_NAME)
     validate_bl_info_version(args.source, manifest)
     manifest_wheel_paths(args.source, manifest)
-    validate_archive(args.archive, manifest)
+    validate_archive(args.archive, manifest, args.require_game_shader_tool)
     print(f"Validated manifest and package: {args.archive}")
     return 0
 
