@@ -2741,6 +2741,9 @@ class SMO_PT_diagnostics(Panel):
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
+        from .debug_info import draw_debug_info_button
+
+        draw_debug_info_button(layout)
         layout.operator(
             "smo.export_model_report",
             text="Export Current Stage Report",
@@ -2843,6 +2846,7 @@ from .bfres_camera_import import (
 )
 from .stage_picker import CLASSES as STAGE_PICKER_CLASSES, STAGE_MENU
 from .graphics_preset_picker import CLASSES as PRESET_PICKER_CLASSES
+from .debug_info import CLASSES as DEBUG_INFO_CLASSES
 from .game_shader_apply import (
     CLASSES as GAME_SHADER_CLASSES,
     draw_game_shader_box,
@@ -2889,6 +2893,7 @@ CLASSES = (
     *GAME_SHADER_CLASSES,
     *STAGE_PICKER_CLASSES,
     *PRESET_PICKER_CLASSES,
+    *DEBUG_INFO_CLASSES,
 )
 
 

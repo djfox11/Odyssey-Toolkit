@@ -1,11 +1,40 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
+import json
 from pathlib import Path, PurePosixPath
+import subprocess
 import zipfile
 
 
 ROOT_FILES = ("LICENSE", "CHANGELOG.md")
+# Which commit a ZIP was built from, for Copy Debug Info (debug_info.py).
+BUILD_INFO_MEMBER = "build_info.json"
+
+
+def build_stamp(source: Path) -> dict[str, object] | None:
+    """The commit the source is at, whether the add-on folder has changes
+    not committed, and today's date; None outside a git checkout."""
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(source.parent), *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    try:
+        commit = git("rev-parse", "--short", "HEAD")
+        modified = bool(git("status", "--porcelain", "--", source.name))
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {
+        "commit": commit,
+        "modified": modified,
+        "built": date.today().isoformat(),
+    }
 GAME_SHADER_TOOL_FILES = ("smo-materials.exe", "THIRD_PARTY_NOTICES.md")
 GAME_SHADER_TOOL_MEMBER = PurePosixPath("bin")
 
@@ -67,6 +96,9 @@ def build_archive(
     ) as archive:
         for source_path, member_path in files:
             archive.write(source_path, member_path.as_posix())
+        stamp = build_stamp(source)
+        if stamp is not None:
+            archive.writestr(BUILD_INFO_MEMBER, json.dumps(stamp, indent=2) + "\n")
 
 
 def parse_args() -> argparse.Namespace:
