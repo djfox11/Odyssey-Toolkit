@@ -1,22 +1,19 @@
 ## Summary
 
-<!-- What does this PR change, and why? -->
-
+<!-- Explain what changed and why it was needed. -->
 
 ## Related Issue
 
-<!-- e.g. Fixes #123. Remove this section if there is no related issue. -->
-
+<!-- For example, "Fixes #123." Remove this section if there is no related issue. -->
 
 ## Testing
 
-<!-- What did you test? Include relevant stages/assets/workflows where useful. -->
-
+<!-- Explain how you tested the change. Include the stages, assets or workflows you checked where relevant. -->
 
 ## Checklist
 
 - [ ] I tested the affected functionality in Blender 4.5 LTS.
-- [ ] This PR does not include ROMFS files, game assets, encryption keys, or other copyrighted game data.
+- [ ] This PR does not include ROMFS files, game assets, encryption keys or other copyrighted game data.
 - [ ] I kept the changes focused on the purpose of this PR.
-- [ ] I updated documentation where user-facing behaviour changed.
+- [ ] I updated the documentation where the change affects how people use the extension.
 - [ ] I updated `CHANGELOG.md` if the change is noteworthy to users.
