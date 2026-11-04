@@ -20,10 +20,20 @@ from bpy.types import Operator
 BUILD_INFO_NAME = "build_info.json"
 
 
-def _toolkit_line() -> str:
-    from . import bl_info
+def _toolkit_version() -> str:
+    """The version from blender_manifest.toml: Blender removes bl_info from
+    a module it loads as an extension, so that can't be imported then."""
+    import tomllib
 
-    version = ".".join(str(part) for part in bl_info["version"])
+    try:
+        manifest = Path(__file__).with_name("blender_manifest.toml")
+        return str(tomllib.loads(manifest.read_text(encoding="utf-8"))["version"])
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return "?"
+
+
+def _toolkit_line() -> str:
+    version = _toolkit_version()
     path = Path(__file__).with_name(BUILD_INFO_NAME)
 
     try:
