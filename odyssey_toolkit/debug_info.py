@@ -82,9 +82,10 @@ def _gpu_lines() -> list[str]:
 
 
 def _compositor_line(scene: bpy.types.Scene) -> str:
-    tree = getattr(scene, "compositing_node_group", None) or (
-        scene.node_tree if scene.use_nodes else None
-    )
+    if hasattr(scene, "compositing_node_group"):  # Blender 5.0+
+        tree = scene.compositing_node_group
+    else:
+        tree = scene.node_tree if scene.use_nodes else None
 
     if tree is None:
         return "Compositor: no nodes"
