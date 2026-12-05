@@ -32,7 +32,10 @@ from .placement_classifier import (
     IMPORT_CATEGORY_FILTERS,
     import_filter_group,
 )
-from .resource_rules import texture_archive_rule_names
+from .resource_rules import (
+    infer_texture_archive,
+    texture_archive_rule_names,
+)
 
 try:
     import numpy as _numpy
@@ -95,6 +98,13 @@ def _stage_texture_archive_names(stage_name: str) -> tuple[str, ...]:
     if family_match is not None:
         names.append(f"{family_match.group(1)}HomeStageTexture.szs")
 
+    # A stage's second texture archive, for its map objects: Metro's
+    # CityWorldHomeStageTextureMapObj.szs holds its chairs' and signs'.
+    names.extend(
+        f"{name[:-len('.szs')]}MapObj.szs"
+        for name in tuple(names)
+        if name.endswith("StageTexture.szs")
+    )
     return tuple(dict.fromkeys(names))
 
 
@@ -4993,16 +5003,35 @@ class SMO_OT_import_static_models(Operator):
         elif cache_key in path_cache:
             return path_cache[cache_key]
 
+        own_names = []
+
         if resource.archive_path is not None:
             resource_name = resource.archive_path.stem
-            names.append(f"{resource_name}Texture.szs")
-            names.extend(texture_archive_rule_names(resource_name))
+            own_names.append(f"{resource_name}Texture.szs")
+            own_names.extend(texture_archive_rule_names(resource_name))
+            names.extend(own_names)
             names.extend(_stage_texture_archive_names(resource_name))
 
         names.extend(
             _stage_texture_archive_names(placement.source_stage_name)
         )
         names.extend(_stage_texture_archive_names(self._stage_name))
+
+        # No archive named after the model or given by a rule: search the
+        # closest-named one too, as standalone imports do (CityManHall's
+        # textures are in CityManTexture.szs). It goes last, so it only
+        # supplies textures that the archives above don't have.
+        if own_names and not any(
+            (self._object_data_dir / name).is_file() for name in own_names
+        ):
+            inferred = infer_texture_archive(
+                self._texture_archive_names(),
+                resource.archive_path.stem,
+            )
+
+            if inferred is not None:
+                names.append(inferred)
+
         paths = []
 
         for name in names:
@@ -5013,6 +5042,19 @@ class SMO_OT_import_static_models(Operator):
 
         path_cache[cache_key] = tuple(paths)
         return path_cache[cache_key]
+
+    def _texture_archive_names(self) -> tuple[str, ...]:
+        """ObjectData's ``*Texture.szs`` names, listed once per import."""
+        names = getattr(self, "_texture_archive_name_cache", None)
+
+        if names is None:
+            names = tuple(
+                path.name
+                for path in self._object_data_dir.glob("*Texture.szs")
+            )
+            self._texture_archive_name_cache = names
+
+        return names
 
     def _read_shared_texture_archive(
         self,

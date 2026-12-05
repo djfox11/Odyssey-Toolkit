@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -88,6 +90,62 @@ def texture_archive_rule_names(asset_name: str) -> tuple[str, ...]:
         names.append(f"{asset_name[:-len('Cap')]}HeadTexture.szs")
 
     return tuple(dict.fromkeys(names))
+
+
+def infer_texture_archive(
+    archive_names: Iterable[str],
+    model_name: str,
+) -> str | None:
+    """The ``*Texture.szs`` archive in ``archive_names`` whose name shares the
+    longest prefix with ``model_name`` (at least four characters), preferring
+    the model's kingdom home stage on a tie; None when nothing is close enough
+    or two archives are equally close.
+
+    Catches shared archives that no naming rule reaches, such as
+    ``CityManTexture.szs`` for ``CityManHall``.
+    """
+    candidates = [
+        name
+        for name in archive_names
+        if name.casefold().endswith("texture.szs")
+    ]
+
+    if not candidates:
+        return None
+
+    family_match = re.match(r"^([A-Za-z0-9]+World)", model_name)
+    home_stage = (
+        f"{family_match.group(1)}HomeStage".casefold()
+        if family_match is not None
+        else None
+    )
+    folded_model = model_name.casefold()
+
+    def rank(name: str) -> tuple[int, int]:
+        stage_name = name.casefold()[: -len("texture.szs")]
+        common_length = 0
+
+        for left, right in zip(folded_model, stage_name):
+            if left != right:
+                break
+
+            common_length += 1
+
+        return common_length, int(stage_name == home_stage)
+
+    ranked = sorted(
+        candidates,
+        key=lambda name: (rank(name), name.casefold()),
+        reverse=True,
+    )
+
+    if rank(ranked[0])[0] < 4:
+        return None
+
+    if len(ranked) > 1 and rank(ranked[0]) == rank(ranked[1]):
+        return None
+
+    return ranked[0]
 
 
 def report_resource_rule_candidates(

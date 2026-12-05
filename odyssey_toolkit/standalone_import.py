@@ -17,7 +17,10 @@ from .performance import (
     reset_active_timings,
     set_active_timings,
 )
-from .resource_rules import texture_archive_rule_names
+from .resource_rules import (
+    infer_texture_archive,
+    texture_archive_rule_names,
+)
 from .static_model_import import (
     ImageCacheKey,
     MeshRigBinding,
@@ -140,7 +143,6 @@ class SMO_OT_import_test_model(Operator):
             else self._infer_stage_texture(
                 object_data_dir,
                 model_path.stem,
-                model_family,
             )
         )
 
@@ -176,41 +178,12 @@ class SMO_OT_import_test_model(Operator):
     def _infer_stage_texture(
         object_data_dir: Path,
         model_name: str,
-        model_family: str,
     ) -> Path | None:
-        candidates = tuple(object_data_dir.glob("*Texture.szs"))
-
-        if not candidates:
-            return None
-
-        folded_model = model_name.casefold()
-
-        def rank(path: Path) -> tuple[int, int]:
-            stage_name = path.stem.removesuffix("Texture").casefold()
-            common_length = 0
-
-            for left, right in zip(folded_model, stage_name):
-                if left != right:
-                    break
-
-                common_length += 1
-
-            is_home = int(stage_name == f"{model_family.casefold()}homestage")
-            return common_length, is_home
-
-        ranked = sorted(
-            candidates,
-            key=lambda path: (rank(path), path.name.casefold()),
-            reverse=True,
+        name = infer_texture_archive(
+            (path.name for path in object_data_dir.glob("*Texture.szs")),
+            model_name,
         )
-
-        if rank(ranked[0])[0] < 4:
-            return None
-
-        if len(ranked) > 1 and rank(ranked[0]) == rank(ranked[1]):
-            return None
-
-        return ranked[0]
+        return object_data_dir / name if name is not None else None
 
     @staticmethod
     def _bfres_files(model_path: Path) -> tuple[tuple[str, bytes], ...]:
