@@ -266,7 +266,7 @@ class SMO_OT_import_test_model(Operator):
                 getattr(preferences, "apply_custom_normals", False)
             )
             import_armatures = bool(
-                getattr(preferences, "import_armatures", False)
+                getattr(preferences, "import_armatures", True)
             )
             self._experimental_cloth_nov = bool(
                 getattr(preferences, "experimental_cloth_nov", False)
@@ -276,7 +276,7 @@ class SMO_OT_import_test_model(Operator):
             )
             self._persistent_texture_cache = (
                 PersistentTextureCache(self._texture_cache_directory)
-                if bool(getattr(preferences, "use_texture_cache", False))
+                if bool(getattr(preferences, "use_texture_cache", True))
                 else None
             )
             shared_texture_paths = self._shared_texture_paths(

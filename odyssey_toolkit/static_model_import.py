@@ -6279,7 +6279,7 @@ class SMO_OT_import_static_models(Operator):
                 getattr(preferences, "apply_custom_normals", False)
             )
             self._import_armatures = bool(
-                getattr(preferences, "import_armatures", False)
+                getattr(preferences, "import_armatures", True)
             )
             self._experimental_cloth_nov = bool(
                 getattr(preferences, "experimental_cloth_nov", False)
@@ -6292,7 +6292,7 @@ class SMO_OT_import_static_models(Operator):
             )
             self._persistent_texture_cache = (
                 PersistentTextureCache(self._texture_cache_directory)
-                if bool(getattr(preferences, "use_texture_cache", False))
+                if bool(getattr(preferences, "use_texture_cache", True))
                 else None
             )
             self._import_stage_lighting = bool(

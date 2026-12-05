@@ -700,7 +700,7 @@ class SMOAddonPreferences(AddonPreferences):
             "validated multi-bone BFRES models; required for skeletal and "
             "bone-visibility animation"
         ),
-        default=False,
+        default=True,
     )
 
     experimental_cloth_nov: BoolProperty(
@@ -728,7 +728,7 @@ class SMOAddonPreferences(AddonPreferences):
             "Store successfully decoded BNTX textures as lossless PNG files "
             "and reuse them on later imports"
         ),
-        default=False,
+        default=True,
     )
 
     texture_cache_parent: StringProperty(
@@ -1095,7 +1095,7 @@ class SMOProperties(PropertyGroup):
             "After importing, rebuild the stage's materials from Odyssey's "
             "own shaders with smo-materials (EEVEE)"
         ),
-        default=False,
+        default=True,
     )
 
     game_shader_shadows: BoolProperty(
@@ -1155,7 +1155,7 @@ class SMOProperties(PropertyGroup):
             "Apply game shaders to each standalone import as it finishes, "
             "with the lighting chosen here"
         ),
-        default=False,
+        default=True,
     )
     worlds_loaded: BoolProperty(
         default=False,
