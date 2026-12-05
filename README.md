@@ -19,7 +19,7 @@ Odyssey Toolkit is a Blender extension for importing and inspecting content from
 
 You will need:
 
-- Blender 4.5 LTS.
+- Blender 4.5 LTS or 5.0. Blender 5.1 and later are not supported yet.
 - Windows 10/11 x64.
 - A Super Mario Odyssey ROMFS.
 

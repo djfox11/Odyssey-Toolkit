@@ -2,14 +2,21 @@
 
 **Game Shaders** rebuilds an imported stage's materials as Blender node materials using *Super Mario Odyssey*'s shader programs. The materials run the game's shading through nodes rather than the Toolkit's usual Principled BSDF approximation. They are made for **EEVEE** and use the scenario's lighting, sky, fog and tone mapping.
 
+> [!NOTE]
+> Game shaders only work in EEVEE. If you render with **Cycles**, untick **Game shaders** in the Stage Importer (and **After import** under **Assets & Animations › Game Shaders**) before importing, to keep the Toolkit's own materials.
+
 ## Using it
 
-1. Import a stage as usual.
-2. Select an object from that stage.
-3. In **Stage Importer › Game Shaders**, select **Apply Game Shaders**.
-4. Switch the viewport to **Rendered** shading to see the result.
+**Game shaders** next to **Stage lighting** is on by default, so game shaders are applied after every stage import. Switch the viewport to **Rendered** shading to see the result.
 
-To apply game shaders after every import, enable **Game shaders** next to **Stage lighting** before importing.
+To apply them to a stage imported with the option off:
+
+1. Select an object from that stage.
+2. In **Stage Importer › Game Shaders**, select **Apply Game Shaders**.
+
+The **Lighting** choice in the Stage Importer lights the stage with its own scenario, another stage's scenario, a graphics preset or neutral lighting.
+
+Standalone models get game shaders too. **Assets & Animations › Game Shaders** chooses their lighting, and **After import** (on by default) applies game shaders to each standalone import. **Apply Game Shaders** works on the selected standalone models when no imported stage is active.
 
 The tool runs in the background. The panel and status bar show which archive it is reading. Press <kbd>Esc</kbd> or select **Cancel Game Shaders** to stop it.
 
@@ -29,7 +36,9 @@ The materials use the meshes' normals, UV maps (`UVMap`, `UVMap.001`, `UVMap.002
 
 The Toolkit's stage lighting, including the World, Sun and placed lights, does not affect these materials because their lighting is built into the material. You can turn the Toolkit's lighting off or leave it enabled.
 
-Re-importing a stage restores the Toolkit's materials. Apply game shaders again afterwards, or enable **Game shaders** before importing.
+Re-importing a stage with **Game shaders** off restores the Toolkit's materials.
+
+With **Material animations** on (the default), each model's own material animations, such as scrolling water and waving flags, play on the timeline with game shaders as well.
 
 ## The tool
 

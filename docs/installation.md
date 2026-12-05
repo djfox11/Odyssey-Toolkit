@@ -1,6 +1,6 @@
 # Installation
 
-Odyssey Toolkit supports Blender 4.5 LTS on Windows 10/11 x64. You will also need a legally obtained Super Mario Odyssey ROMFS. The extension does not include game data or tools for obtaining it.
+Odyssey Toolkit supports Blender 4.5 LTS and 5.0 on Windows 10/11 x64. Blender 5.1 and later are not supported yet: Blender will refuse to install it there. You will also need a legally obtained Super Mario Odyssey ROMFS. The extension does not include game data or tools for obtaining it.
 
 ## Download the extension
 

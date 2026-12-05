@@ -2,13 +2,38 @@
 
 This file records notable changes in each Odyssey Toolkit release.
 
-## Unreleased
+## 0.43.0 - 2026-12-05
 
 ### Added
 
 - Added **Game Shaders**, which rebuilds an imported stage's materials for EEVEE using the game's shader programs, along with the scenario's lighting, sky, fog and tone mapping. It runs the bundled `smo-materials.exe` in the background and can be applied from the Stage Importer panel or after each import. The Game Shaders preferences let you choose and check the tool.
+  - Sun shadows, with a **Shadow strength** slider.
+  - Skies and cloud layers drawn in the game's order around the camera.
+  - Translucent materials blended as the game blends them, with water and glass showing the scene behind them.
+  - Light-pool decals, such as Metro's concert floor lights, brighten the floor under them.
+- Added game shaders for standalone models. The **Game Shaders** box under **Assets & Animations** lights them with a stage's scenario, any graphics preset or neutral lighting, and **After import** applies them to each standalone import.
+- Added a **Lighting** choice to the Stage Importer: the stage's own, another stage's scenario, a graphics preset or neutral. It lights both the Toolkit's stage lights and game shaders.
+- Added **Material animations**: stages play each model's own material animations (scrolling water and lava, waving flags), looping over the timeline, with or without game shaders. Applying game shaders to an animated model moves its clip onto the new materials.
+- Added English graphics preset names, grouped by kingdom. The **Original preset names** preference shows the game's Japanese names instead.
+- Added **Copy Debug Info** to the Diagnostics panel. It copies the Toolkit build, Blender, GPU and the importer settings for bug reports, with no file paths or game data.
 - Added the source archive name to imported meshes through `smo_source_archive`.
-- Added `--game-shader-tool` to `tools/build_package.py` to bundle the tool under `bin/`.
+
+### Changed
+
+- These are now on by default for new installations: **Import armatures and skin weights**, **Use persistent texture cache**, **Game shaders** for stage imports, and **After import** for standalone game shaders. Existing installations keep their saved preferences.
+- The stage pickers show a submenu per kingdom. Typing still searches every stage.
+- The scale-compensation helper bones of imported rigs are kept in a hidden **SMO Scale Compensation** bone collection.
+- Supported Blender versions are 4.5 LTS and 5.0. Blender 5.1 and later refuse the extension, as they use a newer Python than its bundled `oead` wheel.
+
+### Fixed
+
+- Fixed stage imports leaving brown placeholder materials when a model's textures are in a shared archive not named after it, such as Metro's citizens (`CityManTexture.szs`) and building interior. Stage imports now search the closest-named texture archive, as standalone imports already did, and Metro's map-object texture archive (`CityWorldHomeStageTextureMapObj.szs`) for its chairs and signs. This showed whenever game shaders were off.
+- Fixed **Copy Debug Info** failing on Blender 5.0.
+
+### Release engineering
+
+- Release ZIPs bundle the pinned `smo-materials.exe` and its notices under `bin/`, checked against the SHA-256 checksums in `tools/game_shader_tool.json`. `tools/build_package.py` takes `--game-shader-tool` and stamps each ZIP with its commit in `build_info.json`.
+- The package validator requires `blender_version_max` in the manifest.
 
 ## 0.42.1 - 2026-09-19
 

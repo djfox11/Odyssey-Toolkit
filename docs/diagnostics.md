@@ -6,6 +6,8 @@ Odyssey Toolkit stores information on generated objects to help you work out whe
 
 In the 3D Viewport, press <kbd>N</kbd>, open the **Odyssey** tab and expand **Diagnostics**. Select an object from an imported stage to see its summary. This includes the placement and generated mesh-object counts, diagnostic cube fallbacks, unsupported assets, texture errors and custom-normal failures.
 
+**Copy Debug Info** copies a short summary for bug reports: the Toolkit build, the game shader tool's version, Blender, Windows, your GPU and its backend, the render and compositor setup, and the Stage Importer and Game Shaders settings. It contains no file paths and nothing from the game. Paste it into your report.
+
 A fallback does not always mean something went wrong. Runtime-created actors, collision, particles and other unsupported systems can appear as diagnostic placeholders.
 
 ## Generated root properties
@@ -35,7 +37,7 @@ On Windows, open **Window > Toggle System Console** before reproducing the probl
 
 When reporting a bug, please include:
 
-- Your Odyssey Toolkit, Blender and Windows versions.
+- The **Copy Debug Info** text, which covers your Odyssey Toolkit, Blender and Windows versions.
 - The affected workflow, stage and scenario, or asset type.
 - The shortest exact set of steps that reproduces the problem.
 - The Diagnostics summary and relevant root properties.

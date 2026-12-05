@@ -33,7 +33,7 @@ A missing `oead` module usually means the wrong ZIP was installed or the release
 
 ## An import is slow
 
-The first import can spend most of its time decoding BNTX textures. Enable the persistent texture cache in the add-on preferences to speed up later imports. The `smo_performance_timings` and `smo_texture_cache` diagnostics show where the time was spent and whether the cache recorded hits or misses.
+The first import can spend most of its time decoding BNTX textures. The persistent texture cache, on by default in the add-on preferences, speeds up later imports. The `smo_performance_timings` and `smo_texture_cache` diagnostics show where the time was spent and whether the cache recorded hits or misses.
 
 If the cached results look corrupt, use **Clear Cache** in the preferences and import again with an empty cache. This does not change the ROMFS or images already packed into a `.blend` file.
 
@@ -42,6 +42,15 @@ If the cached results look corrupt, use **Clear Cache** in the preferences and i
 Check the selected import's **Diagnostics** summary first. Runtime-only actors, particles, cubemaps, texture arrays and exact game shader behaviour are outside the current supported scope, so some placeholders and approximations are expected.
 
 For unexpected missing models, use **Export Current Stage Report** and check the resolution status. For texture, rig or normal problems, check `smo_texture_errors`, `smo_rig_errors` and `smo_custom_normal_failure_count` on the generated root.
+
+## Game shaders
+
+- **Blender 5.1 or later refuses to install the extension.** Use Blender 4.5 LTS or 5.0. Later versions use a newer Python than the bundled `oead` wheel supports.
+- **Materials look plain or unlit in Cycles.** Game shaders only work in EEVEE. Untick **Game shaders** before importing to keep the Toolkit's own materials for Cycles.
+- **The first Rendered view or render takes minutes.** Blender is compiling each material's shader. Later views of the same stage are fast.
+- **Apply Game Shaders reports that OpenGL 4.5 is unavailable.** Use **Check Tool** in the Game Shaders preferences, and update your graphics driver.
+- **Water or glass looks dotted on Blender 4.5.** Blender 4.5 with the Vulkan backend draws nothing for some blended materials, so the Toolkit dithers water and glass there instead. Switch **Preferences › System › Backend** to OpenGL, or use Blender 5.0, to see them blended.
+- **Your antivirus flags or blocks `smo-materials.exe`.** The tool in the add-on's `bin` folder is not code-signed, which some antivirus programs distrust. Check the release ZIP's hash against `SHA256SUMS.txt`, then allow the file.
 
 ## Re-import failed or was cancelled
 
