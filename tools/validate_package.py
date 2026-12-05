@@ -76,6 +76,7 @@ def load_manifest(path: Path) -> dict[str, object]:
         "platforms": list,
         "wheels": list,
         "blender_version_min": str,
+        "blender_version_max": str,
         "license": list,
     }
     for key, expected_type in required_values.items():
