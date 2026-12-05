@@ -32,7 +32,10 @@ from .placement_classifier import (
     IMPORT_CATEGORY_FILTERS,
     import_filter_group,
 )
-from .resource_rules import texture_archive_rule_names
+from .resource_rules import (
+    infer_texture_archive,
+    texture_archive_rule_names,
+)
 
 try:
     import numpy as _numpy
@@ -95,6 +98,13 @@ def _stage_texture_archive_names(stage_name: str) -> tuple[str, ...]:
     if family_match is not None:
         names.append(f"{family_match.group(1)}HomeStageTexture.szs")
 
+    # A stage's second texture archive, for its map objects: Metro's
+    # CityWorldHomeStageTextureMapObj.szs holds its chairs' and signs'.
+    names.extend(
+        f"{name[:-len('.szs')]}MapObj.szs"
+        for name in tuple(names)
+        if name.endswith("StageTexture.szs")
+    )
     return tuple(dict.fromkeys(names))
 
 
@@ -2272,6 +2282,7 @@ def _create_mesh_data(
     mesh["smo_display_name"] = display_name
     mesh["smo_source_mesh_name"] = str(source.name)
     mesh["smo_source_material_name"] = str(source.material_name)
+    mesh["smo_source_archive"] = str(asset_name)
     mesh["smo_base_bone_index"] = int(
         getattr(source, "base_bone_index", 0xFFFF)
     )
@@ -2366,6 +2377,32 @@ def _bone_display_lengths(
     return tuple(lengths)
 
 
+SCALE_HELPER_COLLECTION = "SMO Scale Compensation"
+
+
+def _collect_scale_helpers(armature_data: bpy.types.Armature) -> None:
+    """Puts the segment-scale-compensation helper bones (__SMO_SSC__*) in a
+    hidden bone collection, out of the viewport and the bone lists. Bones in
+    no collection stay visible, so the skeleton's own bones are unaffected."""
+    helpers = [
+        bone
+        for bone in armature_data.bones
+        if bone.get("smo_scale_compensation_helper") is True
+    ]
+
+    if not helpers:
+        return
+
+    collection = armature_data.collections.get(SCALE_HELPER_COLLECTION)
+
+    if collection is None:
+        collection = armature_data.collections.new(SCALE_HELPER_COLLECTION)
+        collection.is_visible = False
+
+    for bone in helpers:
+        collection.assign(bone)
+
+
 @timed("blender_armature_creation")
 def _create_armature_object(
     collection: bpy.types.Collection,
@@ -2397,6 +2434,7 @@ def _create_armature_object(
             ),
             key=lambda bone: int(bone["smo_bone_index"]),
         )
+        _collect_scale_helpers(armature_data)
         return armature_object, tuple(bone.name for bone in source_bones)
 
     view_layer = bpy.context.view_layer
@@ -2488,6 +2526,8 @@ def _create_armature_object(
                     source_bone.parent_index
                 ]
                 blender_bone["smo_scale_compensation_helper"] = helper_name
+
+        _collect_scale_helpers(armature_data)
 
         armature_data["smo_fskl_bone_count"] = len(skeleton.bones)
         armature_data["smo_fskl_smooth_matrix_count"] = int(
@@ -4670,6 +4710,7 @@ def _set_placement_collection_properties(
     )
     collection["smo_model_name"] = placement.model_name or ""
     collection["smo_import_category"] = classified.category.value
+    collection["smo_placement_list"] = placement.category
     collection["smo_stage_layer"] = placement.stage_layer
     collection["smo_source_stage_name"] = placement.source_stage_name
     collection["smo_synthesised_sky"] = bool(
@@ -4962,16 +5003,35 @@ class SMO_OT_import_static_models(Operator):
         elif cache_key in path_cache:
             return path_cache[cache_key]
 
+        own_names = []
+
         if resource.archive_path is not None:
             resource_name = resource.archive_path.stem
-            names.append(f"{resource_name}Texture.szs")
-            names.extend(texture_archive_rule_names(resource_name))
+            own_names.append(f"{resource_name}Texture.szs")
+            own_names.extend(texture_archive_rule_names(resource_name))
+            names.extend(own_names)
             names.extend(_stage_texture_archive_names(resource_name))
 
         names.extend(
             _stage_texture_archive_names(placement.source_stage_name)
         )
         names.extend(_stage_texture_archive_names(self._stage_name))
+
+        # No archive named after the model or given by a rule: search the
+        # closest-named one too, as standalone imports do (CityManHall's
+        # textures are in CityManTexture.szs). It goes last, so it only
+        # supplies textures that the archives above don't have.
+        if own_names and not any(
+            (self._object_data_dir / name).is_file() for name in own_names
+        ):
+            inferred = infer_texture_archive(
+                self._texture_archive_names(),
+                resource.archive_path.stem,
+            )
+
+            if inferred is not None:
+                names.append(inferred)
+
         paths = []
 
         for name in names:
@@ -4982,6 +5042,19 @@ class SMO_OT_import_static_models(Operator):
 
         path_cache[cache_key] = tuple(paths)
         return path_cache[cache_key]
+
+    def _texture_archive_names(self) -> tuple[str, ...]:
+        """ObjectData's ``*Texture.szs`` names, listed once per import."""
+        names = getattr(self, "_texture_archive_name_cache", None)
+
+        if names is None:
+            names = tuple(
+                path.name
+                for path in self._object_data_dir.glob("*Texture.szs")
+            )
+            self._texture_archive_name_cache = names
+
+        return names
 
     def _read_shared_texture_archive(
         self,
@@ -5788,6 +5861,9 @@ class SMO_OT_import_static_models(Operator):
         self._root["smo_display_name"] = self._display_name
         self._root["smo_stage_name"] = self._stage_name
         self._root["smo_scenario"] = self._scenario_number
+        override = getattr(self, "_lighting_override", None)
+        self._root["smo_lighting_spec"] = override[0] if override else ""
+        self._root["smo_lighting_description"] = override[1] if override else ""
         created_meshes = tuple(
             mesh
             for meshes in self._asset_cache.values()
@@ -6080,6 +6156,20 @@ class SMO_OT_import_static_models(Operator):
                 f"{lighting_summary}{warning_summary}."
             ),
         )
+
+        from .game_shader_apply import play_stage_animations, stage_mesh_objects
+
+        play_stage_animations(
+            context,
+            stage_mesh_objects(self._root),
+            lambda message: print(f"[Odyssey Toolkit] {message}"),
+        )
+
+        if bool(getattr(context.scene.smo_settings, "apply_game_shaders", False)):
+            from .game_shader_apply import start_after_import
+
+            start_after_import(context, self._root.name)
+
         return {"FINISHED"}
 
     def _discard_partial_import(
@@ -6231,7 +6321,7 @@ class SMO_OT_import_static_models(Operator):
                 getattr(preferences, "apply_custom_normals", False)
             )
             self._import_armatures = bool(
-                getattr(preferences, "import_armatures", False)
+                getattr(preferences, "import_armatures", True)
             )
             self._experimental_cloth_nov = bool(
                 getattr(preferences, "experimental_cloth_nov", False)
@@ -6244,7 +6334,7 @@ class SMO_OT_import_static_models(Operator):
             )
             self._persistent_texture_cache = (
                 PersistentTextureCache(self._texture_cache_directory)
-                if bool(getattr(preferences, "use_texture_cache", False))
+                if bool(getattr(preferences, "use_texture_cache", True))
                 else None
             )
             self._import_stage_lighting = bool(
@@ -6268,13 +6358,25 @@ class SMO_OT_import_static_models(Operator):
                 self._scenario_number,
             )
             self._stage_lighting = None
+            from .game_shader_lighting import (
+                read_chosen_stage_lighting,
+                stage_lighting_override,
+            )
+
+            # Lit with other lighting than its own: recorded on the root, so
+            # game shaders applied later use the same.
+            self._lighting_override = stage_lighting_override(settings)
 
             if self._import_stage_lighting:
                 try:
-                    self._stage_lighting = read_stage_lighting(
-                        romfs_root,
-                        self._stage_name,
-                        self._scenario_number,
+                    self._stage_lighting = (
+                        read_chosen_stage_lighting(romfs_root, settings)
+                        if self._lighting_override is not None
+                        else read_stage_lighting(
+                            romfs_root,
+                            self._stage_name,
+                            self._scenario_number,
+                        )
                     )
                 except Exception as exc:
                     self._lighting_errors["preset"] = str(exc)

@@ -366,8 +366,10 @@ def _read_curve(
 
     if any(not math.isfinite(frame) for frame in frames):
         raise BFRESAnimationError("Animation curve contains a non-finite frame.")
-    if any(right <= left for left, right in zip(frames, frames[1:])):
-        raise BFRESAnimationError("Animation curve frames are not increasing.")
+    # Two keys on one frame are a jump (MoonRock's and Mofumofu's colour
+    # animations have them); only going back in time is invalid.
+    if any(right < left for left, right in zip(frames, frames[1:])):
+        raise BFRESAnimationError("Animation curve frames go backwards.")
 
     elements_per_key = (
         4 if curve_type == _CURVE_CUBIC else 2 if curve_type == _CURVE_LINEAR else 1
@@ -807,9 +809,9 @@ def _read_visibility_curve(
         raise BFRESAnimationError(
             "Bone visibility curve contains a non-finite frame."
         )
-    if any(right <= left for left, right in zip(frames, frames[1:])):
+    if any(right < left for left, right in zip(frames, frames[1:])):
         raise BFRESAnimationError(
-            "Bone visibility curve frames are not increasing."
+            "Bone visibility curve frames go backwards."
         )
 
     word_count = (key_count + 31) // 32

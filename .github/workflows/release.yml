@@ -1,3 +1,22 @@
+# Release: turns a version tag into a private draft GitHub release.
+#
+#   1. You push a tag such as v0.43.0 (or run this by hand with an existing tag).
+#   2. The Quality workflow runs on that tag: compile, unit tests, Ruff, and a
+#      test build of the ZIP. Nothing below runs unless it passes.
+#   3. This job checks the tag matches blender_manifest.toml's version,
+#      downloads smo-materials.exe from the release tools/game_shader_tool.json
+#      pins (CI can't build it), checks both of its files against the pinned
+#      SHA-256, and builds odyssey_toolkit_v<version>.zip with it under bin/.
+#   4. It validates the ZIP (no game data, versions match, the tool present),
+#      writes SHA256SUMS.txt and creates a DRAFT release with both files.
+#      Nothing is public until you open the draft on GitHub and publish it.
+#
+# A new smo-materials.exe: put it and its THIRD_PARTY_NOTICES.md in a folder,
+# run "python tools/game_shader_tool_pin.py pin <folder> --version X.Y.Z",
+# upload the same two files to a release tagged smo-materials-vX.Y.Z (a
+# pre-release, so it never shows as the latest Toolkit release), and commit
+# the updated pin.
+
 name: Prepare tagged release
 
 on:
@@ -7,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to package, for example v0.41.2"
+        description: "Existing tag to package, for example v0.43.0"
         required: true
         type: string
 
@@ -48,12 +67,27 @@ jobs:
           }
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Download the pinned game shader tool
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = python tools/game_shader_tool_pin.py tag
+          $folder = Join-Path $env:RUNNER_TEMP "game-shader-tool"
+          gh release download $tag --dir $folder --pattern "smo-materials.exe" --pattern "THIRD_PARTY_NOTICES.md"
+          "GAME_SHADER_TOOL=$folder" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Check the tool against its pinned checksums
+        shell: pwsh
+        run: python tools/game_shader_tool_pin.py verify $env:GAME_SHADER_TOOL
+
       - name: Build extension package
         shell: pwsh
         run: >-
           python tools/build_package.py
           --source odyssey_toolkit
           --archive "odyssey_toolkit_v$env:VERSION.zip"
+          --game-shader-tool "$env:GAME_SHADER_TOOL"
 
       - name: Validate release package
         shell: pwsh
@@ -61,6 +95,7 @@ jobs:
           python tools/validate_package.py
           --source odyssey_toolkit
           --archive "odyssey_toolkit_v$env:VERSION.zip"
+          --require-game-shader-tool
 
       - name: Write checksum
         shell: pwsh

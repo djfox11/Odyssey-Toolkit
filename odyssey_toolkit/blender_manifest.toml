@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "odyssey_toolkit"
-version = "0.42.1"
+version = "0.43.0"
 name = "Odyssey Toolkit"
 tagline = "Import and inspect Odyssey stages, assets, and animations"
 maintainer = "djfox11"
@@ -15,6 +15,8 @@ wheels = [
 ]
 
 blender_version_min = "4.5.0"
+# Exclusive. Blender 5.1 moved to Python 3.13; the bundled oead wheel is for 3.11.
+blender_version_max = "5.1.0"
 
 license = [
     "SPDX:GPL-2.0-or-later",
