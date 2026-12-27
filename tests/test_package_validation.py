@@ -37,6 +37,33 @@ class PackageValidationTests(unittest.TestCase):
 
             validate_package.validate_archive(archive_path, manifest)
 
+    def test_repository_bundles_a_wheel_for_each_python(self) -> None:
+        source = ROOT / "odyssey_toolkit"
+        manifest = validate_package.load_manifest(
+            source / validate_package.MANIFEST_NAME
+        )
+
+        paths = validate_package.manifest_wheel_paths(source, manifest)
+
+        self.assertEqual(len(paths), len(validate_package.REQUIRED_WHEEL_PYTHONS))
+
+    def test_a_missing_or_repeated_wheel_python_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            names = (
+                "oead-1-cp311-cp311-win_amd64.whl",
+                "oead-2-cp311-cp311-win_amd64.whl",
+            )
+            for name in names:
+                (source / name).write_bytes(b"synthetic test data")
+
+            for wheels in (names[:1], names):
+                with self.assertRaisesRegex(ValueError, "for each of"):
+                    validate_package.manifest_wheel_paths(
+                        source,
+                        {"wheels": list(wheels)},
+                    )
+
     def test_repository_bl_info_matches_manifest(self) -> None:
         source = ROOT / "odyssey_toolkit"
         manifest = validate_package.load_manifest(

@@ -54,9 +54,11 @@ FORBIDDEN_FILENAMES = {
     "trees.txt",
 }
 WHEEL_PATTERN = re.compile(
-    r"^oead-[^-]+-cp311-cp311-win_amd64\.whl$",
+    r"^oead-[^-]+-(cp\d+)-\1-win_amd64\.whl$",
     re.IGNORECASE,
 )
+# Python 3.11 is Blender 4.5 and 5.0's, 3.13 is Blender 5.1 and 5.2's.
+REQUIRED_WHEEL_PYTHONS = ("cp311", "cp313")
 
 
 def load_manifest(path: Path) -> dict[str, object]:
@@ -143,6 +145,7 @@ def manifest_wheel_paths(
     manifest: dict[str, object],
 ) -> tuple[Path, ...]:
     paths: list[Path] = []
+    pythons: list[str] = []
     for raw_path in manifest["wheels"]:
         if not isinstance(raw_path, str):
             raise ValueError("every manifest wheel entry must be a string")
@@ -152,14 +155,19 @@ def manifest_wheel_paths(
         wheel_path = source.joinpath(*relative_path.parts)
         if not wheel_path.is_file():
             raise ValueError(f"bundled wheel does not exist: {wheel_path}")
-        if not WHEEL_PATTERN.fullmatch(wheel_path.name):
+        match = WHEEL_PATTERN.fullmatch(wheel_path.name)
+        if match is None:
             raise ValueError(
-                "bundled oead wheel must target CPython 3.11 on Windows x64: "
+                "bundled oead wheel must target CPython on Windows x64: "
                 f"{wheel_path.name}"
             )
         paths.append(wheel_path)
-    if len(paths) != 1:
-        raise ValueError("manifest must reference exactly one bundled oead wheel")
+        pythons.append(match.group(1).casefold())
+    if sorted(pythons) != sorted(REQUIRED_WHEEL_PYTHONS):
+        raise ValueError(
+            "manifest must reference exactly one bundled oead wheel for each of "
+            + ", ".join(REQUIRED_WHEEL_PYTHONS)
+        )
     return tuple(paths)
 
 
