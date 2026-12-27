@@ -1,6 +1,6 @@
 # Installation
 
-Odyssey Toolkit supports Blender 4.5 LTS and 5.0 on Windows 10/11 x64. Blender 5.1 and later are not supported yet: Blender will refuse to install it there. You will also need a legally obtained Super Mario Odyssey ROMFS. The extension does not include game data or tools for obtaining it.
+Odyssey Toolkit supports Blender 4.5 LTS to 5.2 LTS on Windows 10/11 x64. Blender will refuse to install it in later versions. You will also need a legally obtained Super Mario Odyssey ROMFS. The extension does not include game data or tools for obtaining it.
 
 ## Download the extension
 
@@ -27,7 +27,7 @@ Compare the ZIP's hash with its entry in `SHA256SUMS.txt`. They must match, alth
 4. Enable Odyssey Toolkit if Blender asks, then restart Blender.
 5. In the 3D Viewport, press <kbd>N</kbd> and open the **Odyssey** tab.
 
-The release includes the compatible `oead` wheel, so you do not need to install `oead` separately into Blender.
+The release includes a compatible `oead` wheel for each supported Blender version, so you do not need to install `oead` separately into Blender.
 
 ## Select the ROMFS
 

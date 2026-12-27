@@ -74,9 +74,12 @@ def parse_args() -> argparse.Namespace:
 
 def prepare_import_path(source: Path, dependency_root: Path) -> None:
     package = source / "odyssey_toolkit"
-    wheels = tuple((package / "wheels").glob("oead-*-cp311-cp311-win_amd64.whl"))
+    python = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    wheels = tuple(
+        (package / "wheels").glob(f"oead-*-{python}-{python}-win_amd64.whl")
+    )
     if len(wheels) != 1:
-        raise ValueError("Expected exactly one bundled CPython 3.11 oead wheel.")
+        raise ValueError(f"Expected exactly one bundled {python} oead wheel.")
     dependency_root.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(wheels[0]) as wheel:
         wheel.extractall(dependency_root)

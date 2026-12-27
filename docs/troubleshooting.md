@@ -45,7 +45,7 @@ For unexpected missing models, use **Export Current Stage Report** and check the
 
 ## Game shaders
 
-- **Blender 5.1 or later refuses to install the extension.** Use Blender 4.5 LTS or 5.0. Later versions use a newer Python than the bundled `oead` wheel supports.
+- **Blender 5.1 or 5.2 refuses to install the extension.** Update to the latest release. Version 0.43.0 and earlier only support Blender 4.5 LTS and 5.0.
 - **Materials look plain or unlit in Cycles.** Game shaders only work in EEVEE. Untick **Game shaders** before importing to keep the Toolkit's own materials for Cycles.
 - **The first Rendered view or render takes minutes.** Blender is compiling each material's shader. Later views of the same stage are fast.
 - **Apply Game Shaders reports that OpenGL 4.5 is unavailable.** Use **Check Tool** in the Game Shaders preferences, and update your graphics driver.

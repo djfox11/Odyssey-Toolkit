@@ -11,12 +11,14 @@ tags = ["Import-Export"]
 
 platforms = ["windows-x64"]
 wheels = [
-    "./wheels/oead-1.2.9.post4-cp311-cp311-win_amd64.whl",
+    # Blender installs only the wheel that matches its own Python.
+    "./wheels/oead-1.2.9.post4-cp311-cp311-win_amd64.whl",  # Blender 4.5, 5.0
+    "./wheels/oead-1.3.0-cp313-cp313-win_amd64.whl",  # Blender 5.1, 5.2
 ]
 
 blender_version_min = "4.5.0"
-# Exclusive. Blender 5.1 moved to Python 3.13; the bundled oead wheel is for 3.11.
-blender_version_max = "5.1.0"
+# Exclusive. Blender 5.2 LTS is the newest version tested.
+blender_version_max = "5.3.0"
 
 license = [
     "SPDX:GPL-2.0-or-later",

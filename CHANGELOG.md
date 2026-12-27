@@ -2,6 +2,12 @@
 
 This file records notable changes in each Odyssey Toolkit release.
 
+## Unreleased
+
+### Added
+
+- Added support for Blender 5.1 and 5.2 LTS. The extension now also bundles the unmodified `oead` 1.3.0 CPython 3.13 wheel. Blender 4.5 LTS and 5.0 keep using `oead` 1.2.9.post4.
+
 ## 0.43.0 - 2026-12-05
 
 ### Added
